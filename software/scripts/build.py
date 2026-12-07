@@ -275,6 +275,7 @@ def run_build(
     tests_dir: Path,
     progress: ProgressReporter,
     cpu_executor: TaskExecutor,
+    label: str | None = None,
 ) -> int:
     """Execute selected build stages; returns process exit code (0 on success)."""
     version_registry = input_layout.version()
@@ -295,7 +296,7 @@ def run_build(
         return 0
 
     with progress.task(
-        f"Building {constants.SITENAME} ({plan.target.number()})",
+        label or f"Building {constants.SITENAME} ({plan.target.number()})",
         total=stage_count,
         unit="stages",
     ) as overall:

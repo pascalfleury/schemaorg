@@ -13,8 +13,9 @@ from unittest import mock
 
 from rich.console import Console
 
+from schemaorg import constants
 from schemaorg.executor import SEQUENTIAL
-from schemaorg.progress import NullProgressReporter
+from schemaorg.progress import NullProgressReporter, RichProgressReporter
 from schemaorg.release.git_repo import GitRepo
 import scripts.release as release_cli
 
@@ -96,13 +97,18 @@ def _run(
     width: int = 120,
     editor_fn: release_cli.EditorFn | None = _identity,
     run_cmd: Any = subprocess.run,
+    rich_progress: bool = False,
 ) -> tuple[int, str]:
     console, buf = _make_console(width=width)
     rc = release_cli.run_release(
         repo_root=repo_dir,
         dry_run=dry_run,
         release_date="2026-11-20",
-        progress=NullProgressReporter(),
+        progress=(
+            RichProgressReporter(console=console)
+            if rich_progress
+            else NullProgressReporter()
+        ),
         cpu_executor=SEQUENTIAL,
         console=console,
         input_stream=io.StringIO(inputs),
@@ -306,9 +312,15 @@ class TestReleaseCli(unittest.TestCase):
                 repo_dir,
                 "1\nn\ny\ny\ny\n3\ny\n",
                 run_cmd=_hybrid_runner(external_cmds),
+                rich_progress=True,
             )
 
             self.assertEqual(rc, 0, transcript)
+            self.assertIn("Comparing vocabulary graphs", transcript)
+            self.assertIn(f"Releasing {constants.SITENAME} (30.2)", transcript)
+            self.assertIn("Exporting release files (30.2)", transcript)
+            self.assertIn("Loading site bundle (30.2)", transcript)
+            self.assertIn("Preparing static site files", transcript)
             self.assertIn("Deployed 30-2 to schemaorgae (https://schema.org).", transcript)
             self.assertIn(
                 '"schemaversion": "30.2"',
