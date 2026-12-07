@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Sequence
+import io
+import logging
 import multiprocessing
 import os
 import pickle
@@ -32,6 +34,36 @@ def shard_sequence(items: Sequence[T], shard_count: int) -> list[tuple[T, ...]]:
         shards.append(tuple(items[offset : offset + size]))
         offset += size
     return shards
+
+
+class _RecordCaptureHandler(logging.Handler):
+    """Captures emitted log records in forked workers for parent replay."""
+
+    def __init__(self, records: list[tuple[str, int, str]]) -> None:
+        super().__init__()
+        self._records: list[tuple[str, int, str]] = records
+        self._formatter: logging.Formatter = logging.Formatter("%(message)s")
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self._records.append(
+            (record.name, record.levelno, self._formatter.format(record))
+        )
+
+
+def _replay_worker_output(
+    logs: Sequence[tuple[str, int, str]],
+    out_text: str,
+    err_text: str,
+) -> None:
+    for logger_name, levelno, msg in logs:
+        target = logging.getLogger(None if logger_name == "root" else logger_name)
+        target.log(levelno, "%s", msg)
+    if out_text:
+        sys.stdout.write(out_text)
+        sys.stdout.flush()
+    if err_text:
+        sys.stderr.write(err_text)
+        sys.stderr.flush()
 
 
 class TaskExecutor:
@@ -83,29 +115,58 @@ class TaskExecutor:
         result_queue: Any = ctx.Queue()
 
         def _worker() -> None:
-            while True:
-                with counter.get_lock():
-                    idx = counter.value
-                    counter.value += 1
-                if idx >= total:
-                    return
-                try:
-                    value = fn(items[idx])
-                    # Pickle synchronously so pickling failures surface here
-                    # rather than in QueueFeederThread, without pickling twice.
-                    payload_bytes = pickle.dumps(value)
-                except BaseException as exc:
-                    tb = traceback.format_exc()
+            root = logging.getLogger()
+            records: list[tuple[str, int, str]] = []
+            capture_handler = _RecordCaptureHandler(records)
+            capture_handler.setLevel(root.level)
+            try:
+                while True:
+                    with counter.get_lock():
+                        idx = int(counter.value)
+                        counter.value = idx + 1
+                    if idx >= total:
+                        return
+                    records.clear()
+                    # Isolate worker logs/stdio from parent's TTY live display.
+                    root.handlers = [capture_handler]
+                    out_buf = io.StringIO()
+                    err_buf = io.StringIO()
+                    sys.stdout = out_buf
+                    sys.stderr = err_buf
                     try:
-                        err_bytes = pickle.dumps(exc)
-                        pickle.loads(err_bytes)
-                    except Exception:
-                        err_bytes = pickle.dumps(
-                            RuntimeError(f"{type(exc).__name__}: {exc}")
-                        )
-                    result_queue.put((False, err_bytes, tb))
-                    return
-                result_queue.put((True, payload_bytes, ""))
+                        value = fn(items[idx])
+                        # Pickle synchronously so pickling failures surface here
+                        # rather than in QueueFeederThread, without pickling twice.
+                        payload_bytes = pickle.dumps(value)
+                    except BaseException as exc:
+                        tb = traceback.format_exc()
+                        try:
+                            err_bytes = pickle.dumps(exc)
+                            pickle.loads(err_bytes)
+                        except Exception:
+                            err_bytes = pickle.dumps(
+                                RuntimeError(f"{type(exc).__name__}: {exc}")
+                            )
+                        result_queue.put((
+                            False,
+                            err_bytes,
+                            tb,
+                            list(records),
+                            out_buf.getvalue(),
+                            err_buf.getvalue(),
+                        ))
+                        return
+                    result_queue.put((
+                        True,
+                        payload_bytes,
+                        "",
+                        list(records),
+                        out_buf.getvalue(),
+                        err_buf.getvalue(),
+                    ))
+            finally:
+                result_queue.close()
+                result_queue.join_thread()
 
         sys.stdout.flush()
         sys.stderr.flush()
@@ -117,11 +178,15 @@ class TaskExecutor:
             completed = 0
             while completed < total:
                 try:
-                    ok, payload, tb = result_queue.get(timeout=0.5)
+                    ok, payload, tb, logs, out_text, err_text = (
+                        result_queue.get(timeout=0.5)
+                    )
                 except queue.Empty:
                     if not any(proc.is_alive() for proc in procs):
                         try:
-                            ok, payload, tb = result_queue.get_nowait()
+                            ok, payload, tb, logs, out_text, err_text = (
+                                result_queue.get_nowait()
+                            )
                         except queue.Empty:
                             raise RuntimeError(
                                 "Worker process exited before completing all "
@@ -129,6 +194,7 @@ class TaskExecutor:
                             ) from None
                     else:
                         continue
+                _replay_worker_output(logs, out_text, err_text)
                 if not ok:
                     exc: BaseException = pickle.loads(payload)
                     if tb:

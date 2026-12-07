@@ -114,6 +114,41 @@ class TestExecutors(unittest.TestCase):
             first = next(it)
             assert first in range(0, 20, 2)
             it.close()
+
+            # Worker logs and stdout/stderr replay in the parent process.
+            import contextlib, io, logging, sys
+
+            replay_log = logging.getLogger("test.executor.replay")
+            records = []
+
+            class _ListHandler(logging.Handler):
+                def emit(self, record):
+                    records.append((record.name, record.levelno, record.getMessage()))
+
+            root = logging.getLogger()
+            root.setLevel(logging.WARNING)
+            root.handlers = [_ListHandler()]
+
+            def _emit(val: int) -> tuple[int, int]:
+                if val == 0:
+                    replay_log.warning("warn-%d", val)
+                else:
+                    print(f"out-{val}")
+                    print(f"err-{val}", file=sys.stderr)
+                return (val, os.getpid())
+
+            out_buf = io.StringIO()
+            err_buf = io.StringIO()
+            with (
+                contextlib.redirect_stdout(out_buf),
+                contextlib.redirect_stderr(err_buf),
+            ):
+                replayed = list(ex.map(_emit, [0, 1]))
+            assert sorted(v for v, _ in replayed) == [0, 1], replayed
+            assert all(pid != parent_pid for _, pid in replayed), replayed
+            assert ("test.executor.replay", logging.WARNING, "warn-0") in records, records
+            assert out_buf.getvalue().strip() == "out-1", out_buf.getvalue()
+            assert err_buf.getvalue().strip() == "err-1", err_buf.getvalue()
         """)
         env = dict(os.environ)
         existing = env.get("PYTHONPATH", "")
