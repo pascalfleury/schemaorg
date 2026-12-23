@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from functools import partial
 import json
 import logging
 from pathlib import Path
@@ -39,17 +38,15 @@ from schemaorg.renderers import (
 from schemaorg.renderers.csv_renderer import uriwrap
 from schemaorg.site_bundle import SiteBundle
 from schemaorg.tasks.export_release_files import (
-    Artifact,
     ExportReleaseFilesTask,
-    _warm_shared_renderers,
     plan_release_unscoped,
     plan_scoped,
-    write_artifacts,
 )
 from schemaorg.tasks.export_site_metadata import (
     ExportSiteMetadataTask,
     plan_site_docs,
 )
+from schemaorg.tasks.render_jobs import RenderJob, write_render_jobs
 from schemaorg.version import Version, VersionItem
 
 FIXTURE_TTL = """
@@ -130,7 +127,7 @@ class TestPostProcess(unittest.TestCase):
             "http://pending.schema.org/y",
         )
 
-    def testArtifactWriteAndSharedRenderDeduplication(self) -> None:
+    def testRenderJobWriteAndSharedRenderDeduplication(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             https_path = Path(tmp) / "https.txt"
             http_path = Path(tmp) / "http.txt"
@@ -141,10 +138,13 @@ class TestPostProcess(unittest.TestCase):
                 calls += 1
                 return "https://schema.org/Thing"
 
-            written = write_artifacts(
+            written = write_render_jobs(
                 [
-                    Artifact("https", https_path, render),
-                    Artifact("http", http_path, render, protocol_swap()),
+                    RenderJob(
+                        "pair",
+                        render,
+                        ((https_path, None), (http_path, protocol_swap())),
+                    )
                 ],
                 NullProgressReporter(),
                 "test",
@@ -159,7 +159,10 @@ class TestPostProcess(unittest.TestCase):
                 http_path.read_text(encoding="utf-8"),
                 "http://schema.org/Thing",
             )
-            Artifact("plain", https_path, lambda: "raw").write()
+            ref = Path(tmp) / "ref.txt"
+            ref.write_text("ref", encoding="utf-8")
+            self.assertEqual(https_path.stat().st_mode, ref.stat().st_mode)
+            RenderJob.single("plain", https_path, lambda: "raw").run()
             self.assertEqual(https_path.read_text(encoding="utf-8"), "raw")
 
 
@@ -623,13 +626,12 @@ class TestPlan(unittest.TestCase):
             releases = Releases(release_layout, version)
             all_graph, current_graph = split_release_graphs(_fixture_graph())
             vocab = VocabularyLoader(all_graph, version=next_version).load()
-            csv = CsvRenderer(vocab)
 
             next_all_scoped = plan_scoped(
-                Scope.ALL, all_graph, csv, next_version, releases
+                Scope.ALL, all_graph, vocab, next_version, releases
             )
             next_current_scoped = plan_scoped(
-                Scope.CURRENT, current_graph, csv, next_version, releases
+                Scope.CURRENT, current_graph, vocab, next_version, releases
             )
             next_unscoped = plan_release_unscoped(
                 all_graph, vocab, next_version, releases, ()
@@ -638,69 +640,68 @@ class TestPlan(unittest.TestCase):
                 vocab, next_version, releases.dir(next_version), site_layout
             )
             self.assertEqual(
-                [a.path.name for a in next_all_scoped],
+                [p.name for j in next_all_scoped for p, _ in j.outputs],
                 ["schemaorg-all-https.ttl"],
             )
             self.assertEqual(
-                [a.path.name for a in next_current_scoped],
+                [p.name for j in next_current_scoped for p, _ in j.outputs],
                 ["schemaorg-current-https.ttl"],
             )
             self.assertEqual(len(next_unscoped), 7)
-            self.assertEqual(len(site_docs), 8)
+            site_paths = [p for j in site_docs for p, _ in j.outputs]
+            self.assertEqual(len(site_paths), 8)
 
-            next_artifacts = [
+            next_jobs = [
                 *next_all_scoped,
                 *next_current_scoped,
                 *next_unscoped,
             ]
-            next_paths = [a.path for a in next_artifacts]
+            next_paths = [p for j in next_jobs for p, _ in j.outputs]
             self.assertEqual(len(next_paths), len(set(next_paths)))
-            self.assertEqual(len(next_artifacts), 9)
+            self.assertEqual(len(next_paths), 9)
             self.assertTrue(
                 all(p.parent == releases.dir("next") for p in next_paths)
             )
             self.assertTrue(
-                all(
-                    a.path.parent == site_layout.dir(Domain.DOCS)
-                    for a in site_docs
-                )
+                all(p.parent == site_layout.dir(Domain.DOCS) for p in site_paths)
             )
 
             all_scoped = plan_scoped(
-                Scope.ALL, all_graph, csv, numbered_version, releases
+                Scope.ALL, all_graph, vocab, numbered_version, releases
             )
             current_scoped = plan_scoped(
-                Scope.CURRENT, current_graph, csv, numbered_version, releases
+                Scope.CURRENT, current_graph, vocab, numbered_version, releases
             )
             release_unscoped = plan_release_unscoped(
                 all_graph, vocab, numbered_version, releases, ()
             )
-            self.assertEqual(len(all_scoped), 14)
-            self.assertEqual(len(current_scoped), 14)
+            self.assertEqual(sum(len(j.outputs) for j in all_scoped), 14)
+            self.assertEqual(sum(len(j.outputs) for j in current_scoped), 14)
             self.assertEqual(len(release_unscoped), 7)
 
-            release_artifacts = [
+            release_jobs = [
                 *all_scoped,
                 *current_scoped,
                 *release_unscoped,
             ]
-            release_paths = [a.path for a in release_artifacts]
+            release_outputs = [out for j in release_jobs for out in j.outputs]
+            release_paths = [p for p, _ in release_outputs]
             self.assertEqual(
                 len(release_paths),
                 len(set(release_paths)),
                 "duplicate artifact paths",
             )
-            self.assertEqual(len(release_artifacts), 35)
+            self.assertEqual(len(release_paths), 35)
             self.assertTrue(
                 all(p.parent == releases.dir("30.1") for p in release_paths)
             )
             http = [
-                a
-                for a in release_artifacts
-                if a.path.name.endswith(("-http.nt", "-http-types.csv"))
+                (p, post)
+                for p, post in release_outputs
+                if p.name.endswith(("-http.nt", "-http-types.csv"))
             ]
             self.assertEqual(len(http), 4)
-            self.assertTrue(all(a.post for a in http))
+            self.assertTrue(all(post for _, post in http))
 
     def testExportReleaseFilesAndSiteDocsWithLayouts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -939,43 +940,55 @@ class TestPlan(unittest.TestCase):
                 ).run()
             self.assertFalse((missing_site / "docs").exists())
 
-    def testWarmPopulatesRendererCachesAndSkipsSingleUseRenderers(self) -> None:
-        graph = _fixture_graph()
-        vocab = VocabularyLoader(graph).load()
-        rdf = RdfRenderer(graph)
-        csv = CsvRenderer(vocab)
-        shapes = ShapesRenderer(graph)
+    def testWriteRenderJobsPreservesExistingFileAndCleansUpTempFilesOnFailure(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            bad = out_dir / "bad.txt"
+            bad.write_text("existing", encoding="utf-8")
 
-        rdf.warm()
-        csv.warm()
-        shapes.warm()
-        self.assertIn("canonical", rdf.__dict__)
-        self.assertIn("_rows", csv.__dict__)
-        self.assertIn("http_graph", shapes.__dict__)
-        self.assertIn("_index", shapes.__dict__)
-        self.assertTrue(shapes._ancestor_cache)
+            # Failure inside fh.write (unpaired surrogate) after temp-file creation.
+            with self.assertRaises(UnicodeEncodeError):
+                write_render_jobs(
+                    [RenderJob.single("Bad", bad, lambda: "\ud800")],
+                    NullProgressReporter(),
+                    "Writing bad",
+                )
+            self.assertEqual(bad.read_text(encoding="utf-8"), "existing")
+            self.assertEqual([p.name for p in out_dir.iterdir()], ["bad.txt"])
 
-        class _Recorder:
-            def __init__(self) -> None:
-                self.warmed = 0
+            # Failure at os.replace also cleans up temp file and preserves target.
+            with (
+                patch("schemaorg.tasks.render_jobs.os.replace", side_effect=OSError("boom")),
+                self.assertRaisesRegex(OSError, "boom"),
+            ):
+                write_render_jobs(
+                    [RenderJob.single("Bad", bad, lambda: "new")],
+                    NullProgressReporter(),
+                    "Writing bad",
+                )
+            self.assertEqual(bad.read_text(encoding="utf-8"), "existing")
+            self.assertEqual([p.name for p in out_dir.iterdir()], ["bad.txt"])
 
-            def warm(self) -> None:
-                self.warmed += 1
+            # Orphaned temp files from a terminated worker are cleaned up by parent.
+            with (
+                patch("schemaorg.tasks.render_jobs.secrets.token_hex", return_value="deadbeef"),
+                self.assertRaisesRegex(RuntimeError, "worker died"),
+            ):
+                orphan = out_dir / ".bad.txt.deadbeef.tmp"
 
-            def render(self, fmt: str = "") -> str:
-                return fmt
+                def crash_leaving_orphan() -> str:
+                    orphan.write_text("partial", encoding="utf-8")
+                    raise RuntimeError("worker died")
 
-        shared = _Recorder()
-        single = _Recorder()
-        dummy = Path("unused")
-        same_partial = partial(single.render, "ttl")
-        _warm_shared_renderers([
-            [Artifact("a", dummy, shared.render)],
-            [Artifact("b", dummy, partial(shared.render, "x"))],
-            [Artifact("c", dummy, same_partial), Artifact("d", dummy, same_partial)],
-        ])
-        self.assertEqual(shared.warmed, 1)
-        self.assertEqual(single.warmed, 0)
+                write_render_jobs(
+                    [RenderJob.single("Bad", bad, crash_leaving_orphan)],
+                    NullProgressReporter(),
+                    "Writing bad",
+                )
+            self.assertEqual(bad.read_text(encoding="utf-8"), "existing")
+            self.assertEqual([p.name for p in out_dir.iterdir()], ["bad.txt"])
 
 
 if __name__ == "__main__":

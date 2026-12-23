@@ -15,7 +15,7 @@ from schemaorg.renderers import (
     render_sitemap,
 )
 from schemaorg.site_bundle import SiteBundle
-from schemaorg.tasks.export_release_files import Artifact, write_artifacts
+from schemaorg.tasks.render_jobs import RenderJob, write_render_jobs
 from schemaorg.version import VersionItem
 
 _REQUIRED_RELEASE_FILES: tuple[ReleaseFile, ...] = (
@@ -29,29 +29,35 @@ def plan_site_docs(
     version: VersionItem,
     release_dir: Path,
     output_layout: OutputLayout,
-) -> list[Artifact]:
+) -> list[RenderJob]:
     """Plan website supporting files under Domain.DOCS."""
     docs_file = partial(output_layout.file, Domain.DOCS)
-    read_context = partial(
-        Path.read_text, release_dir / ReleaseFile.CONTEXT, encoding="utf-8"
-    )
-    read_owl = partial(
-        Path.read_text, release_dir / ReleaseFile.OWL, encoding="utf-8"
-    )
     counts = CountsRenderer(vocab, version)
     return [
-        Artifact("Context", docs_file("jsonldcontext.jsonld"), read_context),
-        Artifact("Context", docs_file("jsonldcontext.json"), read_context),
-        Artifact("Context", docs_file("jsonldcontext.json.txt"), read_context),
-        Artifact(
+        RenderJob(
+            "Context",
+            partial(
+                Path.read_text, release_dir / ReleaseFile.CONTEXT, encoding="utf-8"
+            ),
+            (
+                (docs_file("jsonldcontext.jsonld"), None),
+                (docs_file("jsonldcontext.json"), None),
+                (docs_file("jsonldcontext.json.txt"), None),
+            ),
+        ),
+        RenderJob.single(
             "Tree",
             docs_file("tree.jsonld"),
             partial(render_jsonld_tree, vocab),
         ),
-        Artifact("jsoncounts", docs_file("jsoncounts.json"), counts.json),
-        Artifact("jsonpcounts", docs_file("jsonpcounts.js"), counts.jsonp),
-        Artifact("Owl", docs_file("schemaorg.owl"), read_owl),
-        Artifact(
+        RenderJob.single("jsoncounts", docs_file("jsoncounts.json"), counts.json),
+        RenderJob.single("jsonpcounts", docs_file("jsonpcounts.js"), counts.jsonp),
+        RenderJob.single(
+            "Owl",
+            docs_file("schemaorg.owl"),
+            partial(Path.read_text, release_dir / ReleaseFile.OWL, encoding="utf-8"),
+        ),
+        RenderJob.single(
             "Sitemap",
             docs_file("sitemap.xml"),
             partial(render_sitemap, vocab, version),
@@ -82,12 +88,12 @@ class ExportSiteMetadataTask:
         release_dir = self.bundle.release_file.parent
         self.check_required_release_files(release_dir)
 
-        artifacts = plan_site_docs(
+        jobs = plan_site_docs(
             self.bundle.catalog.vocab,
             self.bundle.target_version,
             release_dir,
             self.output_layout,
         )
-        return write_artifacts(
-            artifacts, self.progress, "Exporting site metadata files"
+        return write_render_jobs(
+            jobs, self.progress, "Exporting site metadata files"
         )

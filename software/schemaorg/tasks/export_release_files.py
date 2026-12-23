@@ -25,7 +25,6 @@ from schemaorg.progress import ProgressReporter
 from schemaorg.renderers import (
     CsvRenderer,
     OwlRenderer,
-    PostProcessor,
     RdfRenderer,
     ShapesRenderer,
     graph_layers,
@@ -35,102 +34,32 @@ from schemaorg.renderers import (
     render_jsonld_context,
 )
 from schemaorg.sdo_uri import SDO
+from schemaorg.tasks.render_jobs import RenderJob, write_render_jobs
 from schemaorg.version import VersionItem
-
-
-@dataclass(frozen=True)
-class Artifact:
-    """One output file: its renderer, destination, and optional post-processor."""
-
-    name: str
-    path: Path
-    render: Callable[[], str]
-    post: PostProcessor | None = None
-
-    def write(self, rendered: str | None = None) -> None:
-        content = self.render() if rendered is None else rendered
-        if self.post is not None:
-            content = self.post(content)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(content, encoding="utf-8")
-
-
-def _warm_shared_renderers(groups: Sequence[Sequence[Artifact]]) -> None:
-    """Warm renderers invoked by more than one artifact group before forking."""
-    counts: dict[int, int] = {}
-    warmers: dict[int, Callable[..., object]] = {}
-    for group in groups:
-        fn = group[0].render
-        owner = getattr(
-            fn.func if isinstance(fn, partial) else fn, "__self__", None
-        )
-        warm = getattr(owner, "warm", None)
-        if callable(warm):
-            key = id(owner)
-            counts[key] = counts.get(key, 0) + 1
-            warmers[key] = warm
-    for key, count in counts.items():
-        if count > 1:
-            warmers[key]()
-
-
-def write_artifacts(
-    artifacts: Sequence[Artifact],
-    progress: ProgressReporter,
-    description: str,
-    executor: TaskExecutor = SEQUENTIAL,
-) -> list[Path]:
-    """Write artifacts with progress, rendering each shared callable once."""
-    grouped: dict[int, list[Artifact]] = {}
-    for artifact in artifacts:
-        grouped.setdefault(id(artifact.render), []).append(artifact)
-    groups = list(grouped.values())
-    if executor.effective_workers > 1:
-        _warm_shared_renderers(groups)
-
-    def _write_group(group: list[Artifact]) -> list[tuple[str, str]]:
-        rendered = group[0].render()
-        done: list[tuple[str, str]] = []
-        for artifact in group:
-            artifact.write(rendered)
-            done.append((artifact.name, artifact.path.name))
-        return done
-
-    with progress.task(description, total=len(artifacts), unit="files") as p:
-        for finished in executor.map(_write_group, groups):
-            for name, filename in finished:
-                p.step(f"{name} ({filename})")
-                p.advance(1)
-    return [a.path for a in artifacts]
 
 
 def plan_scoped(
     scope: Scope,
     graph: rdflib.Graph,
-    csv: CsvRenderer,
+    vocab: Vocabulary,
     version: VersionItem,
     releases: Releases,
-) -> list[Artifact]:
-    """Plan RDF and CSV release artifacts for one scope."""
+) -> list[RenderJob]:
+    """Plan RDF and CSV release jobs for one scope."""
     rdf = RdfRenderer(graph)
     if version.is_next():
         return [
-            Artifact(
+            RenderJob.single(
                 "RDFExport.turtle",
-                releases.file(
-                    version=version,
-                    protocol=Protocol.HTTPS,
-                    scope=scope,
-                    extension=".ttl",
-                ),
+                releases.file(version, Protocol.HTTPS, scope, ".ttl"),
                 partial(rdf.render, "turtle"),
             )
         ]
-    # Each (https, http) file pair shares one render; only post-processing differs.
-    protocol_variants: tuple[tuple[Protocol, PostProcessor | None], ...] = (
-        (Protocol.HTTPS, None),
-        (Protocol.HTTP, protocol_swap(layers=graph_layers(graph))),
+    csv = CsvRenderer(
+        vocab.without_retired() if scope is Scope.CURRENT else vocab
     )
+    # Each (https, http) file pair renders once; only post-processing differs.
+    swap = protocol_swap(layers=graph_layers(graph))
     scoped_renders: tuple[tuple[str, str, Callable[[], str]], ...] = (
         ("RDFExport.json-ld", ".jsonld", partial(rdf.render, "json-ld")),
         (
@@ -145,19 +74,15 @@ def plan_scoped(
         ("CSVExports", "-properties.csv", csv.properties),
     )
     return [
-        Artifact(
+        RenderJob(
             name,
-            releases.file(
-                version=version,
-                protocol=protocol,
-                scope=scope,
-                extension=ext,
-            ),
             render,
-            post,
+            (
+                (releases.file(version, Protocol.HTTPS, scope, ext), None),
+                (releases.file(version, Protocol.HTTP, scope, ext), swap),
+            ),
         )
         for name, ext, render in scoped_renders
-        for protocol, post in protocol_variants
     ]
 
 
@@ -167,48 +92,26 @@ def plan_release_unscoped(
     version: VersionItem,
     releases: Releases,
     example_files: Sequence[Path],
-) -> list[Artifact]:
-    """Plan vocabulary-wide schema release artifacts."""
-    owl = OwlRenderer(vocab, version)
+) -> list[RenderJob]:
+    """Plan vocabulary-wide schema release jobs."""
     shapes = ShapesRenderer(graph)
     examples_path = releases.file(version, filename=ReleaseFile.EXAMPLES)
-
-    return [
-        Artifact(
-            "Context",
-            releases.file(version, filename=ReleaseFile.CONTEXT),
-            partial(render_jsonld_context, graph, vocab),
-        ),
-        Artifact(
-            "Owl",
-            releases.file(version, filename=ReleaseFile.OWL),
-            owl.render,
-        ),
-        Artifact(
-            "Httpequivs",
-            releases.file(version, filename=ReleaseFile.HTTP_EQUIVS),
-            partial(render_http_equivs, vocab),
-        ),
-        Artifact(
-            "Shex_Shacl",
-            releases.file(version, filename=ReleaseFile.SHEX_SHAPES),
-            shapes.shex,
-        ),
-        Artifact(
-            "Shex_Shacl",
-            releases.file(version, filename=ReleaseFile.SHACL_SHAPES),
-            shapes.shacl,
-        ),
-        Artifact(
-            "Shex_Shacl",
-            releases.file(version, filename=ReleaseFile.SHACL_SUBCLASSES),
-            shapes.subclasses,
-        ),
-        Artifact(
+    specs: tuple[tuple[str, ReleaseFile, Callable[[], str]], ...] = (
+        ("Context", ReleaseFile.CONTEXT, partial(render_jsonld_context, graph, vocab)),
+        ("Owl", ReleaseFile.OWL, OwlRenderer(vocab, version).render),
+        ("Httpequivs", ReleaseFile.HTTP_EQUIVS, partial(render_http_equivs, vocab)),
+        ("Shex_Shacl", ReleaseFile.SHEX_SHAPES, shapes.shex),
+        ("Shex_Shacl", ReleaseFile.SHACL_SHAPES, shapes.shacl),
+        ("Shex_Shacl", ReleaseFile.SHACL_SUBCLASSES, shapes.subclasses),
+        (
             "Examples",
-            examples_path,
+            ReleaseFile.EXAMPLES,
             partial(render_examples, example_files, output_path=examples_path),
         ),
+    )
+    return [
+        RenderJob.single(name, releases.file(version, filename=rf), fn)
+        for name, rf, fn in specs
     ]
 
 
@@ -242,16 +145,9 @@ class ExportReleaseFilesTask:
             vocab = VocabularyLoader(all_graph, version=version).load()
             p.advance(1)
 
-        all_csv = CsvRenderer(vocab)
-        current_csv = (
-            all_csv if version.is_next() else CsvRenderer(vocab.without_retired())
-        )
-
-        artifacts = [
-            *plan_scoped(Scope.ALL, all_graph, all_csv, version, releases),
-            *plan_scoped(
-                Scope.CURRENT, current_graph, current_csv, version, releases
-            ),
+        jobs = [
+            *plan_scoped(Scope.ALL, all_graph, vocab, version, releases),
+            *plan_scoped(Scope.CURRENT, current_graph, vocab, version, releases),
             *plan_release_unscoped(
                 all_graph,
                 vocab,
@@ -261,8 +157,8 @@ class ExportReleaseFilesTask:
             ),
         ]
 
-        written = write_artifacts(
-            artifacts,
+        written = write_render_jobs(
+            jobs,
             self.progress,
             f"Exporting release files ({version.number()})",
             self.executor,

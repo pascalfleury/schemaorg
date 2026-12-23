@@ -87,10 +87,6 @@ class CsvRenderer:
     def __init__(self, vocab: Vocabulary) -> None:
         self.vocab = vocab
 
-    def warm(self) -> None:
-        """Populate shared row caches before forking workers."""
-        _ = self._rows
-
     def _base_row(self, term: SchemaTerm) -> Row:
         layer = term.layer
         comment = (
