@@ -8,6 +8,7 @@ from schemaorg.layout.releases import (
     LATEST_RELEASE,
     NEXT_VERSION,
     Protocol,
+    ReleaseFile,
     Releases,
     Scope,
 )
@@ -22,6 +23,7 @@ __all__ = [
     "NEXT_VERSION",
     "OutputLayout",
     "Protocol",
+    "ReleaseFile",
     "Releases",
     "Scope",
     "StatsLayout",

@@ -13,6 +13,7 @@ from schemaorg.layout import (
     NEXT_VERSION,
     OutputLayout,
     Protocol,
+    ReleaseFile,
     Releases,
     Scope,
 )
@@ -172,11 +173,6 @@ class TestReleases(unittest.TestCase):
             self.assertEqual(path, target / "schemaorg-all-https.ttl")
             self.assertFalse(target.exists())
 
-    def test_file_honours_filename_override(self) -> None:
-        target = self.releases.dir("30.0")
-        path = self.releases.file("30.0", filename="schemaorg.owl")
-        self.assertEqual(path, target / "schemaorg.owl")
-
     def test_file_defaults_to_the_next_https_ttl(self) -> None:
         path = self.releases.file()
         self.assertEqual(
@@ -209,11 +205,20 @@ class TestReleases(unittest.TestCase):
         )
         self.assertEqual([written], read)
 
-    def test_file_drops_the_separator_for_empty_parts(self) -> None:
-        path = self.releases.file(
-            "30.0", protocol="", scope="shapes", extension=".shacl"
+    def test_file_accepts_release_file_enum(self) -> None:
+        target = self.releases.dir("30.0")
+        self.assertEqual(
+            self.releases.file("30.0", filename=ReleaseFile.OWL),
+            target / "schemaorg.owl",
         )
-        self.assertEqual(path.name, "schemaorg-shapes.shacl")
+        self.assertEqual(
+            self.releases.file("30.0", filename=ReleaseFile.SHACL_SHAPES).name,
+            "schemaorg-shapes.shacl",
+        )
+        self.assertEqual(
+            self.releases.file("30.0", filename=ReleaseFile.CONTEXT).name,
+            "schemaorgcontext.jsonld",
+        )
 
     def test_file_rejects_undeclared_version(self) -> None:
         with self.assertRaises(ValueError):

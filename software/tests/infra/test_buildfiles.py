@@ -11,7 +11,15 @@ from unittest.mock import patch
 
 import rdflib
 from schemaorg.graph_loader import split_release_graphs
-from schemaorg.layout import Domain, InputLayout, OutputLayout, Releases, Scope
+from schemaorg.layout import (
+    Domain,
+    InputLayout,
+    OutputLayout,
+    Protocol,
+    ReleaseFile,
+    Releases,
+    Scope,
+)
 from schemaorg.model import SDO, Vocabulary, VocabularyLoader
 from schemaorg.progress import LogProgressReporter, NullProgressReporter
 from schemaorg.renderers import (
@@ -763,7 +771,7 @@ class TestPlan(unittest.TestCase):
                 )
             self.assertFalse((site_dir / "releases").exists())
             self.assertEqual(
-                releases.file(filename="schemaorgcontext.jsonld").read_text(
+                releases.file(filename=ReleaseFile.CONTEXT).read_text(
                     encoding="utf-8"
                 ),
                 site_out_layout.file(
@@ -777,7 +785,8 @@ class TestPlan(unittest.TestCase):
                 version=version_obj.resolve("30.1"),
                 progress=NullProgressReporter(),
             ).run()
-            self.assertEqual(len(list(releases.dir("30.1").iterdir())), 35)
+            rel_30_1 = releases.dir("30.1")
+            self.assertEqual(len(list(rel_30_1.iterdir())), 35)
             for name in (
                 "httpequivs.ttl",
                 "schemaorg-all-https-types.csv",
@@ -790,20 +799,18 @@ class TestPlan(unittest.TestCase):
                 "schemaorgcontext.jsonld",
                 "schemaorg.owl",
             ):
-                self.assertTrue(
-                    releases.file("30.1", filename=name).is_file(), name
-                )
+                self.assertTrue((rel_30_1 / name).is_file(), name)
 
-            https_nq = releases.file(
-                "30.1", filename="schemaorg-all-https.nq"
-            ).read_text(encoding="utf-8")
+            https_nq = releases.file("30.1", extension=".nq").read_text(
+                encoding="utf-8"
+            )
             self.assertIn("<https://schema.org/30.1> .", https_nq)
 
-            https_nt = releases.file(
-                "30.1", filename="schemaorg-all-https.nt"
-            ).read_text(encoding="utf-8")
+            https_nt = releases.file("30.1", extension=".nt").read_text(
+                encoding="utf-8"
+            )
             http_nt = releases.file(
-                "30.1", filename="schemaorg-all-http.nt"
+                "30.1", protocol=Protocol.HTTP, extension=".nt"
             ).read_text(encoding="utf-8")
             self.assertIn("<https://schema.org/Person>", https_nt)
             self.assertNotIn("https://schema.org", http_nt)

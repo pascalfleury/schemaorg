@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from schemaorg.layout import Domain, OutputLayout
+from schemaorg.layout import Domain, OutputLayout, ReleaseFile
 from schemaorg.model import Vocabulary
 from schemaorg.progress import ProgressReporter
 from schemaorg.renderers import (
@@ -18,9 +18,9 @@ from schemaorg.site_bundle import SiteBundle
 from schemaorg.tasks.export_release_files import Artifact, write_artifacts
 from schemaorg.version import VersionItem
 
-_REQUIRED_RELEASE_FILES: tuple[str, ...] = (
-    "schemaorgcontext.jsonld",
-    "schemaorg.owl",
+_REQUIRED_RELEASE_FILES: tuple[ReleaseFile, ...] = (
+    ReleaseFile.CONTEXT,
+    ReleaseFile.OWL,
 )
 
 
@@ -33,10 +33,10 @@ def plan_site_docs(
     """Plan website supporting files under Domain.DOCS."""
     docs_file = partial(output_layout.file, Domain.DOCS)
     read_context = partial(
-        Path.read_text, release_dir / "schemaorgcontext.jsonld", encoding="utf-8"
+        Path.read_text, release_dir / ReleaseFile.CONTEXT, encoding="utf-8"
     )
     read_owl = partial(
-        Path.read_text, release_dir / "schemaorg.owl", encoding="utf-8"
+        Path.read_text, release_dir / ReleaseFile.OWL, encoding="utf-8"
     )
     counts = CountsRenderer(vocab, version)
     return [

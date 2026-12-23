@@ -35,6 +35,19 @@ class Scope(StrEnum):
     CURRENT = "current"
 
 
+@unique
+class ReleaseFile(StrEnum):
+    """Fixed-name unscoped artifacts in a schema.org release directory."""
+
+    CONTEXT = "schemaorgcontext.jsonld"
+    OWL = "schemaorg.owl"
+    HTTP_EQUIVS = "httpequivs.ttl"
+    SHEX_SHAPES = "schemaorg-shapes.shexj"
+    SHACL_SHAPES = "schemaorg-shapes.shacl"
+    SHACL_SUBCLASSES = "schemaorg-subclasses.shacl"
+    EXAMPLES = "schemaorg-all-examples.txt"
+
+
 class Releases:
     """Locates the files belonging to a published release.
 
@@ -43,16 +56,6 @@ class Releases:
         version: Version authority for declared releases; defaults to
             ``layout.version()`` when ``layout`` is an ``InputLayout``.
     """
-
-    @staticmethod
-    def _schema_file(
-        scope: Scope | str,
-        protocol: Protocol | str,
-        extension: str,
-    ) -> str:
-        """Joins the non-empty parts, so "" drops its separator too."""
-        parts = [p for p in ("schemaorg", str(scope), str(protocol)) if p]
-        return "-".join(parts) + extension
 
     def __init__(
         self,
@@ -108,7 +111,7 @@ class Releases:
                 f"Release {release_dir.name} is declared but not present at "
                 f"{release_dir}"
             )
-        name = self._schema_file(scope, protocol, ".ttl")
+        name = f"schemaorg-{scope}-{protocol}.ttl"
         path = release_dir / name
         if path.is_file():
             return [path]
@@ -119,11 +122,15 @@ class Releases:
     def file(
         self,
         version: VersionRef = NEXT_VERSION,
-        protocol: Protocol | str = Protocol.HTTPS,
-        scope: Scope | str = Scope.ALL,
+        protocol: Protocol = Protocol.HTTPS,
+        scope: Scope = Scope.ALL,
         extension: str = ".ttl",
-        filename: str | None = None,
+        filename: ReleaseFile | None = None,
     ) -> Path:
         v = self.resolve(version)
-        name = filename or self._schema_file(scope, protocol, extension)
+        name = (
+            filename.value
+            if filename is not None
+            else f"schemaorg-{scope}-{protocol}{extension}"
+        )
         return self.layout.file(Domain.RELEASE, f"{v}/{name}")

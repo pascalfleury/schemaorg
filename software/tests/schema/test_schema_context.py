@@ -32,16 +32,13 @@ import rdflib
 from rdflib.namespace import SH
 
 from schemaorg import constants
-from schemaorg.layout import InputLayout, Releases
+from schemaorg.layout import InputLayout, ReleaseFile, Releases
 from schemaorg.tasks.validate_examples import (
     ExampleResult,
     ExampleValidator,
     load_local_context,
 )
 
-_CONTEXT_FILENAME = "schemaorgcontext.jsonld"
-_SHAPES_FILENAME = "schemaorg-shapes.shacl"
-_SUBCLASSES_FILENAME = "schemaorg-subclasses.shacl"
 _TARGET_PREDS = (
     SH.targetClass,
     SH.targetNode,
@@ -55,12 +52,12 @@ def _releases() -> Releases:
     return Releases(InputLayout(constants.PROJECT_ROOT))
 
 
-def _release_file(filename: str) -> Path:
+def _release_file(filename: ReleaseFile) -> Path:
     return _releases().file(filename=filename)
 
 
 @functools.cache
-def _load_turtle(filename: str) -> rdflib.Graph | None:
+def _load_turtle(filename: ReleaseFile) -> rdflib.Graph | None:
     path = _release_file(filename)
     if not path.is_file():
         return None
@@ -87,7 +84,7 @@ class ContextShapesNamespaceTests(unittest.TestCase):
     EXPECTED_VOCAB = "http://schema.org/"
 
     def _load_vocab(self) -> tuple[str | None, Path]:
-        path = _release_file(_CONTEXT_FILENAME)
+        path = _release_file(ReleaseFile.CONTEXT)
         if not path.is_file():
             self.skipTest(f"{path} not built")
         document = json.loads(path.read_text(encoding="utf-8"))
@@ -112,11 +109,11 @@ class ContextShapesNamespaceTests(unittest.TestCase):
         vocab, _ = self._load_vocab()
         assert vocab is not None
 
-        graph = _load_turtle(_SHAPES_FILENAME)
+        graph = _load_turtle(ReleaseFile.SHACL_SHAPES)
         if graph is None:
-            self.skipTest(f"{_release_file(_SHAPES_FILENAME)} not built")
+            self.skipTest(f"{_release_file(ReleaseFile.SHACL_SHAPES)} not built")
 
-        shapes_path = _release_file(_SHAPES_FILENAME)
+        shapes_path = _release_file(ReleaseFile.SHACL_SHAPES)
         targets = {str(t) for t in graph.objects(None, SH.targetClass)}
         self.assertTrue(
             targets,
@@ -159,8 +156,8 @@ class ShaclGateLivenessTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        shapes = _load_turtle(_SHAPES_FILENAME)
-        ontology = _load_turtle(_SUBCLASSES_FILENAME)
+        shapes = _load_turtle(ReleaseFile.SHACL_SHAPES)
+        ontology = _load_turtle(ReleaseFile.SHACL_SUBCLASSES)
 
         cls.result = None
         if shapes is None or ontology is None:
@@ -235,7 +232,7 @@ class BasicJSONLDTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        context_file = _release_file(_CONTEXT_FILENAME)
+        context_file = _release_file(ReleaseFile.CONTEXT)
         try:
             cls.ctx = json.loads(context_file.read_text(encoding="utf-8"))
         except OSError as exc:

@@ -16,6 +16,7 @@ from schemaorg.layout import (
     Issues,
     OutputLayout,
     Protocol,
+    ReleaseFile,
     Releases,
     Scope,
 )
@@ -170,34 +171,37 @@ def plan_release_unscoped(
     """Plan vocabulary-wide schema release artifacts."""
     owl = OwlRenderer(vocab, version)
     shapes = ShapesRenderer(graph)
-    rel_file = partial(releases.file, version=version, protocol="")
-    examples_path = rel_file(filename="schemaorg-all-examples.txt")
+    examples_path = releases.file(version, filename=ReleaseFile.EXAMPLES)
 
     return [
         Artifact(
             "Context",
-            rel_file(filename="schemaorgcontext.jsonld"),
+            releases.file(version, filename=ReleaseFile.CONTEXT),
             partial(render_jsonld_context, graph, vocab),
         ),
-        Artifact("Owl", rel_file(filename="schemaorg.owl"), owl.render),
+        Artifact(
+            "Owl",
+            releases.file(version, filename=ReleaseFile.OWL),
+            owl.render,
+        ),
         Artifact(
             "Httpequivs",
-            rel_file(filename="httpequivs.ttl"),
+            releases.file(version, filename=ReleaseFile.HTTP_EQUIVS),
             partial(render_http_equivs, vocab),
         ),
         Artifact(
             "Shex_Shacl",
-            rel_file(scope="shapes", extension=".shexj"),
+            releases.file(version, filename=ReleaseFile.SHEX_SHAPES),
             shapes.shex,
         ),
         Artifact(
             "Shex_Shacl",
-            rel_file(scope="shapes", extension=".shacl"),
+            releases.file(version, filename=ReleaseFile.SHACL_SHAPES),
             shapes.shacl,
         ),
         Artifact(
             "Shex_Shacl",
-            rel_file(scope="subclasses", extension=".shacl"),
+            releases.file(version, filename=ReleaseFile.SHACL_SUBCLASSES),
             shapes.subclasses,
         ),
         Artifact(

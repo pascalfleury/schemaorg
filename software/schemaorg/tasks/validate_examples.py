@@ -23,7 +23,7 @@ from rdflib.namespace import RDF, RDFS, SH
 
 from schemaorg import constants
 from schemaorg.executor import SEQUENTIAL, TaskExecutor
-from schemaorg.layout import NEXT_VERSION, Releases
+from schemaorg.layout import NEXT_VERSION, ReleaseFile, Releases
 from schemaorg.layout.releases import VersionRef
 from schemaorg.progress import ProgressReporter
 
@@ -38,7 +38,7 @@ def load_local_context(
     releases: Releases, version: VersionRef = NEXT_VERSION
 ) -> Any | None:
     """Load the @context dict from a release's schemaorgcontext.jsonld if present."""
-    ctx_file = releases.file(version, filename="schemaorgcontext.jsonld")
+    ctx_file = releases.file(version, filename=ReleaseFile.CONTEXT)
     if not ctx_file.is_file():
         return None
     data = json.loads(ctx_file.read_text(encoding="utf-8"))
@@ -310,18 +310,16 @@ class ValidateExamplesTask:
         except ValueError as exc:
             raise ShaclConfigError(str(exc)) from exc
 
-        shacl_file = self.releases.file(
-            version, protocol="", scope="shapes", extension=".shacl"
-        )
+        shacl_file = self.releases.file(version, filename=ReleaseFile.SHACL_SHAPES)
         subclass_file = self.releases.file(
-            version, protocol="", scope="subclasses", extension=".shacl"
+            version, filename=ReleaseFile.SHACL_SUBCLASSES
         )
         if not shacl_file.is_file() or not subclass_file.is_file():
             raise ShaclConfigError(
                 f"SHACL files not found at {shacl_file} or {subclass_file} – check site build"
             )
 
-        ctx_file = self.releases.file(version, filename="schemaorgcontext.jsonld")
+        ctx_file = self.releases.file(version, filename=ReleaseFile.CONTEXT)
         try:
             local_ctx = load_local_context(self.releases, version)
         except (OSError, ValueError) as exc:

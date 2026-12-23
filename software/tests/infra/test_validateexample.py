@@ -15,7 +15,7 @@ from pyshacl.errors import ShapeRecursionWarning  # type: ignore[import-untyped]
 import rdflib
 
 from schemaorg import constants
-from schemaorg.layout import InputLayout, OutputLayout, Releases
+from schemaorg.layout import InputLayout, OutputLayout, ReleaseFile, Releases
 from schemaorg.progress import LogProgressReporter, NullProgressReporter
 from schemaorg.tasks.validate_examples import (
     ExampleResult,
@@ -163,16 +163,14 @@ class ValidateExampleTests(unittest.TestCase):
         )
         version = InputLayout(root).version()
         releases = Releases(OutputLayout(root / "out"), version)
-        shapes = releases.file(
-            version.next(), protocol="", scope="shapes", extension=".shacl"
-        )
+        shapes = releases.file(version.next(), filename=ReleaseFile.SHACL_SHAPES)
         shapes.parent.mkdir(parents=True, exist_ok=True)
         shapes.write_text(self.shapes.serialize(format="turtle"), encoding="utf-8")
         releases.file(
-            version.next(), protocol="", scope="subclasses", extension=".shacl"
+            version.next(), filename=ReleaseFile.SHACL_SUBCLASSES
         ).write_text("", encoding="utf-8")
         releases.file(
-            version.next(), filename="schemaorgcontext.jsonld"
+            version.next(), filename=ReleaseFile.CONTEXT
         ).write_text(
             json.dumps({"@context": self.LOCAL_CONTEXT}), encoding="utf-8"
         )
@@ -231,7 +229,7 @@ class ValidateExampleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             releases, version = self._write_temp_releases(Path(tmp))
             shapes = releases.file(
-                version.next(), protocol="", scope="shapes", extension=".shacl"
+                version.next(), filename=ReleaseFile.SHACL_SHAPES
             )
             good = FakeExample("eg-good", self.GOOD)
             for example, shapes_text in (
@@ -256,7 +254,7 @@ class ValidateExampleTests(unittest.TestCase):
             with self.subTest(content=content), tempfile.TemporaryDirectory() as tmp:
                 releases, version = self._write_temp_releases(Path(tmp))
                 ctx_file = releases.file(
-                    version.next(), filename="schemaorgcontext.jsonld"
+                    version.next(), filename=ReleaseFile.CONTEXT
                 )
                 if content is None:
                     ctx_file.unlink()
@@ -389,7 +387,7 @@ class ValidateExampleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             releases, version = self._write_temp_releases(Path(tmp))
             shapes = releases.file(
-                version.next(), protocol="", scope="shapes", extension=".shacl"
+                version.next(), filename=ReleaseFile.SHACL_SHAPES
             )
             shapes.write_text(
                 textwrap.dedent("""\
