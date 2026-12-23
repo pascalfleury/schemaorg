@@ -6,8 +6,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from schemaorg.model import TermKind
 from schemaorg.progress import ProgressReporter
-from schemaorg.term_view import TermKind, TermViewCatalog
+from schemaorg.term_view import TermViewCatalog
 
 _TERM_TAGS: dict[TermKind, str] = {
     TermKind.PROPERTY: " p",

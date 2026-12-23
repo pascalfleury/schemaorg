@@ -43,9 +43,9 @@ class SdoCollaboratorTest(unittest.TestCase):
             term = SchemaType(
                 uri=URIRef("https://schema.org/Widget"),
                 label="Widget",
-                contributor=[URIRef("https://schema.org/docs/collab/TestOrg")],
+                contributor=(URIRef("https://schema.org/docs/collab/TestOrg"),),
             )
-            vocab = Vocabulary(types={term.uri: term})
+            vocab = Vocabulary(terms={term.uri: term})
             registry = CollaboratorRegistry.from_layout(InputLayout(root), vocab)
 
             coll = registry.get("TestOrg")

@@ -11,11 +11,12 @@ from typing import Any
 
 from schemaorg import constants
 from schemaorg.layout import Domain, InputLayout, OutputLayout
+from schemaorg.model import TermKind
 from schemaorg.progress import ProgressReporter
 from schemaorg.site_bundle import SiteBundle
 from schemaorg.tasks.export_term_list import format_term_lines
 from schemaorg.template_renderer import TemplateRenderer
-from schemaorg.term_view import TermKind, TermView, TermViewCatalog
+from schemaorg.term_view import TermView, TermViewCatalog
 
 _LAYER_TITLE_OVERRIDES: dict[str, str] = {
     "attic": "Retired",
@@ -152,10 +153,14 @@ class RenderDocsPagesTask:
             )
         if page == "FullRelease":
             node_listings = [_build_listing(cat, "Thing", "Type hierarchy")]
-            type_uris = (*cat.vocab.enum_values, *cat.vocab.types)
-            types = sorted(cat.views(type_uris), key=lambda t: t.id)
+            kinds = cat.vocab.kinds
+            types = sorted(
+                cat.views(u for u, k in kinds.items() if k != TermKind.PROPERTY),
+                key=lambda t: t.id,
+            )
             properties = sorted(
-                cat.views(cat.vocab.properties), key=lambda t: t.id
+                cat.views(u for u, k in kinds.items() if k == TermKind.PROPERTY),
+                key=lambda t: t.id,
             )
             extra_vars: dict[str, Any] = {
                 "title": "Full Release Summary",

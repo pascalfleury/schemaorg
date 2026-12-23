@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import collections
 import random
 import unittest
 
 from schemaorg import markdown
-from schemaorg.model import Vocabulary
+from schemaorg.model import TermKind, Vocabulary
 from schemaorg.sdo_uri import SdoUri
-from schemaorg.term_view import TermKind, TermView, TermViewCatalog
+from schemaorg.term_view import TermView, TermViewCatalog
 from schemaorg.testing import load_catalog, load_vocab
 
 TYPECOUNT_UPPERBOUND = 1500
@@ -33,7 +34,15 @@ class SchemaVocabularyTests(unittest.TestCase):
 
     def test_alltypes(self) -> None:
         type_range = range(TYPECOUNT_LOWERBOUND, TYPECOUNT_UPPERBOUND)
-        self.assertIn(len(self.vocab.types), type_range)
+        self.assertIn(self.vocab.term_counts()["Type"], type_range)
+        view_counts = collections.Counter(
+            tv.termType.value for tv in self.catalog.all_views()
+        )
+        counts = self.vocab.term_counts()
+        self.assertEqual(
+            dict(view_counts),
+            {k: v for k, v in counts.items() if k != "All"},
+        )
 
     def test_simplePath(self) -> None:
         paths = [p for p in self._term("CreativeWork").superPaths if "Thing" in p]
@@ -319,8 +328,13 @@ class SchemaVocabularyTests(unittest.TestCase):
     def test_booleanDataType(self) -> None:
         self.assertEqual(self._term("Boolean").termType, TermKind.DATATYPE)
         self.assertEqual(self._term("DataType").termType, TermKind.DATATYPE)
+        self.assertEqual(self._term("Integer").termType, TermKind.DATATYPE)
+        self.assertEqual(self._term("Duration").termType, TermKind.DATATYPE)
+        self.assertEqual(self._term("True").termType, TermKind.DATATYPE)
+        self.assertEqual(
+            self._term("True").superPaths, (("DataType", "Boolean", "True"),)
+        )
         self.assertNotEqual(self._term("Thing").termType, TermKind.DATATYPE)
-        self.assertNotEqual(self._term("Duration").termType, TermKind.DATATYPE)
 
     def test_localbusiness2supertypes(self) -> None:
         self.assertGreater(

@@ -30,7 +30,7 @@ def render_sitemap(vocab: Vocabulary, version: VersionItem) -> str:
     def node(path: str) -> str:
         return f" <url>\n   <loc>{constants.SCHEMA_URI}{path}</loc>\n{lastmod} </url>\n"
 
-    term_ids = sorted(t.id for t in vocab.all_terms().values())
+    term_ids = sorted(t.id for t in vocab.terms.values())
     return "".join([
         '<?xml version="1.0" encoding="utf-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n',

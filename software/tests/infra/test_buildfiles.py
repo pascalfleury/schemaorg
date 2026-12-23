@@ -358,6 +358,21 @@ class TestRenderers(unittest.TestCase):
             rows,
         )
 
+    def testCsvRendererIncludesDataTypeValues(self) -> None:
+        g = _fixture_graph()
+        g.parse(
+            data=(
+                "@prefix : <https://schema.org/> .\n"
+                "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
+                ':Boolean a :DataType, rdfs:Class ; rdfs:label "Boolean" .\n'
+                ':True a :Boolean ; rdfs:label "True" .\n'
+            ),
+            format="turtle",
+        )
+        rows = CsvRenderer(VocabularyLoader(g).load()).types()
+        self.assertIn('"https://schema.org/True","True"', rows)
+        self.assertIn('"https://schema.org/Boolean","Boolean"', rows)
+
     def testCountsRenderer(self) -> None:
         renderer = CountsRenderer(self.vocab, VersionItem("30.1", "2026-09-16"))
         self.assertIsInstance(renderer.counts, MappingProxyType)
@@ -826,7 +841,7 @@ class TestPlan(unittest.TestCase):
 
             self.assertNotIn(
                 rdflib.URIRef("https://example.org/foreign-dataset"),
-                catalog.vocab.all_terms(),
+                catalog.vocab.terms,
             )
             person = catalog.get("Person")
             self.assertIsNotNone(person)

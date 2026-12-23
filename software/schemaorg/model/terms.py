@@ -1,44 +1,58 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
+"""Flat immutable RDF models and canonical TermKind for schema.org terms."""
 
-"""Flat RDF models for schema.org vocabulary terms."""
+from __future__ import annotations
 
-from typing import Annotated, List, Optional
+import enum
+from typing import Annotated, Any, Optional
 
-from pydantic import model_validator
+from pydantic import ConfigDict, field_validator
 from pydantic_rdf import BaseRdfModel, WithPredicate
 from rdflib import OWL, RDF, RDFS, URIRef
 
 from schemaorg.sdo_uri import SDO, SdoUri
 
 
-class SchemaTerm(BaseRdfModel):
-    """Flat base shape for schema.org terms; references are always URIRefs."""
+class TermKind(enum.StrEnum):
+    """Canonical classification of a schema.org term (or external reference)."""
 
+    TYPE = "Type"
+    PROPERTY = "Property"
+    DATATYPE = "Datatype"
+    ENUMERATION = "Enumeration"
+    ENUMERATIONVALUE = "Enumerationvalue"
+    REFERENCE = "Reference"
+
+
+class SchemaTerm(BaseRdfModel):
+    """Flat immutable base shape for schema.org terms; references are always URIRefs."""
+
+    model_config = ConfigDict(frozen=True)
     _rdf_namespace = SDO
 
     label: Annotated[Optional[str], WithPredicate(RDFS.label)] = None
     comment: Annotated[Optional[str], WithPredicate(RDFS.comment)] = None
-    isPartOf: Annotated[List[URIRef], WithPredicate(SDO.isPartOf)] = []
-    source: Annotated[List[URIRef], WithPredicate(SDO.source)] = []
-    contributor: Annotated[List[URIRef], WithPredicate(SDO.contributor)] = []
-    supersededBy: Annotated[List[URIRef], WithPredicate(SDO.supersededBy)] = []
-    rdf_types: Annotated[List[URIRef], WithPredicate(RDF.type)] = []
+    isPartOf: Annotated[tuple[URIRef, ...], WithPredicate(SDO.isPartOf)] = ()
+    source: Annotated[tuple[URIRef, ...], WithPredicate(SDO.source)] = ()
+    contributor: Annotated[tuple[URIRef, ...], WithPredicate(SDO.contributor)] = ()
+    supersededBy: Annotated[tuple[URIRef, ...], WithPredicate(SDO.supersededBy)] = ()
+    rdf_types: Annotated[tuple[URIRef, ...], WithPredicate(RDF.type)] = ()
+    supers: Annotated[tuple[URIRef, ...], WithPredicate(RDFS.subClassOf)] = ()
+    equivalents: Annotated[tuple[URIRef, ...], WithPredicate(OWL.equivalentClass)] = ()
 
-    @model_validator(mode="after")
-    def _sort_uri_lists(self) -> "SchemaTerm":
-        for name in type(self).model_fields:
-            val = getattr(self, name, None)
-            if isinstance(val, list) and len(val) > 1:
-                val.sort(key=str)
-        return self
+    @field_validator("*", mode="after")
+    @classmethod
+    def _sort_uri_tuples(cls, value: Any) -> Any:
+        if (
+            isinstance(value, tuple)
+            and len(value) > 1
+            and all(isinstance(item, URIRef) for item in value)
+        ):
+            return tuple(sorted(value, key=str))
+        return value
 
     @property
     def id(self) -> str:
         return SdoUri(self.uri).term_name()
-
-    def __hash__(self) -> int:
-        return hash(self.uri)
 
 
 class SchemaType(SchemaTerm):
@@ -46,12 +60,15 @@ class SchemaType(SchemaTerm):
 
     rdf_type = RDFS.Class
 
-    supers: Annotated[List[URIRef], WithPredicate(RDFS.subClassOf)] = []
-    equivalents: Annotated[List[URIRef], WithPredicate(OWL.equivalentClass)] = []
-
 
 class DataType(SchemaType):
-    """Schema.org primitive data type (schema:DataType) or boolean literal."""
+    """Schema.org primitive data type class (schema:DataType)."""
+
+    rdf_type = SDO.DataType
+
+
+class DataTypeValue(SchemaTerm):
+    """Literal value instance of a schema:DataType (e.g. True, False)."""
 
     rdf_type = SDO.DataType
 
@@ -61,17 +78,14 @@ class SchemaProperty(SchemaTerm):
 
     rdf_type = RDF.Property
 
-    supers: Annotated[List[URIRef], WithPredicate(RDFS.subPropertyOf)] = []
-    domainIncludes: Annotated[List[URIRef], WithPredicate(SDO.domainIncludes)] = []
-    rangeIncludes: Annotated[List[URIRef], WithPredicate(SDO.rangeIncludes)] = []
-    inverseOf: Annotated[List[URIRef], WithPredicate(SDO.inverseOf)] = []
-    equivalents: Annotated[List[URIRef], WithPredicate(OWL.equivalentProperty)] = []
+    supers: Annotated[tuple[URIRef, ...], WithPredicate(RDFS.subPropertyOf)] = ()
+    domainIncludes: Annotated[tuple[URIRef, ...], WithPredicate(SDO.domainIncludes)] = ()
+    rangeIncludes: Annotated[tuple[URIRef, ...], WithPredicate(SDO.rangeIncludes)] = ()
+    inverseOf: Annotated[tuple[URIRef, ...], WithPredicate(SDO.inverseOf)] = ()
+    equivalents: Annotated[tuple[URIRef, ...], WithPredicate(OWL.equivalentProperty)] = ()
 
 
 class EnumerationValue(SchemaTerm):
     """Member instance of a schema:Enumeration subclass."""
 
     rdf_type = SDO.Enumeration
-
-    supers: Annotated[List[URIRef], WithPredicate(RDFS.subClassOf)] = []
-    equivalents: Annotated[List[URIRef], WithPredicate(OWL.equivalentClass)] = []

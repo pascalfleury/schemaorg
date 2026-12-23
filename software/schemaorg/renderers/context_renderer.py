@@ -36,7 +36,7 @@ def render_jsonld_context(graph: rdflib.Graph, vocab: Vocabulary) -> str:
                 pref_str, schema_http_uri if pref_str == "schema" else ns
             )
 
-    for term in vocab.all_terms().values():
+    for term in vocab.terms.values():
         json_context[term.id] = {"@id": f"schema:{term.id}"}
 
     return json.dumps(sort_dict({"@context": json_context}), indent=2)

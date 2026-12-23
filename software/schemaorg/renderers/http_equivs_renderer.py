@@ -16,7 +16,7 @@ def render_http_equivs(vocab: Vocabulary) -> str:
     out_graph.bind("schema_s", SDO)
     out_graph.bind("owl", OWL)
 
-    for uri, term in vocab.all_terms().items():
+    for uri, term in vocab.terms.items():
         if vocab.layer(uri) == "attic":
             continue
         equiv = (

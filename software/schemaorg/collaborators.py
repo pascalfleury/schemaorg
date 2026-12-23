@@ -127,7 +127,7 @@ class CollaboratorRegistry:
         ack_sets: dict[str, set[URIRef]] = collections.defaultdict(set)
         if vocab is not None:
             seen_missing: set[str] = set()
-            for term in vocab.all_terms().values():
+            for term in vocab.terms.values():
                 for c_uri in term.contributor:
                     key = _collab_key(c_uri)
                     coll = by_ref.get(key)

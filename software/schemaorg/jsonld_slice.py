@@ -9,8 +9,9 @@ from typing import Any
 import rdflib
 
 from schemaorg import constants
+from schemaorg.model import TermKind
 from schemaorg.sdo_uri import SDO, SdoUri
-from schemaorg.term_view import TermKind, TermView
+from schemaorg.term_view import TermView
 from util.sort_dict import sort_dict
 
 

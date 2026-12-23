@@ -39,11 +39,10 @@ def _tree_node(
         ),
     })
 
-    supers = getattr(termdesc, "supers", ())
-    if supers:
+    if termdesc.supers:
         sups = [
             f"schema:{u.term_name()}" if (u := SdoUri(sup)).is_sdo() else str(sup)
-            for sup in supers
+            for sup in termdesc.supers
         ]
         node["rdfs:subClassOf"] = sups[0] if len(sups) == 1 else sups
 

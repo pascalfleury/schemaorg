@@ -10,7 +10,7 @@ from rdflib.term import URIRef
 
 from schemaorg import constants
 from schemaorg.markdown import Markdown
-from schemaorg.model import SchemaProperty, SchemaTerm, SchemaType, Vocabulary
+from schemaorg.model import DataTypeValue, EnumerationValue, SchemaProperty, SchemaTerm, SchemaType, Vocabulary
 from schemaorg.sdo_uri import SDO, SdoUri
 from schemaorg.version import VersionItem
 
@@ -138,21 +138,21 @@ class OwlRenderer:
 
     def _populate(self, dom: ElementTree.Element) -> None:
         vocab = self.vocab
+        ordered = [vocab.terms[u] for u in sorted(vocab.terms, key=str)]
 
         dom.append(_pretty_comment("Class Definitions"))
-        for uri in sorted(vocab.types, key=str):
-            self._add_type(dom, vocab.types[uri])
+        for cls in (t for t in ordered if isinstance(t, SchemaType)):
+            self._add_type(dom, cls)
 
         dom.append(_pretty_comment("Property Definitions"))
-        for uri in sorted(vocab.properties, key=str):
-            self._add_prop(dom, vocab.properties[uri])
+        for prop in (t for t in ordered if isinstance(t, SchemaProperty)):
+            self._add_prop(dom, prop)
 
         dom.append(_pretty_comment("Named Individuals Definitions"))
-        for uri in sorted(vocab.enum_values, key=str):
-            ev = vocab.enum_values[uri]
+        for ev in (t for t in ordered if isinstance(t, EnumerationValue)):
             self._add_named_individual(dom, ev, vocab.enumeration_parents(ev))
-        for uri in sorted(vocab.datatypes.keys() - vocab.types.keys(), key=str):
-            self._add_named_individual(dom, vocab.datatypes[uri])
+        for dtv in (t for t in ordered if isinstance(t, DataTypeValue)):
+            self._add_named_individual(dom, dtv)
 
     def _add_type(self, dom: ElementTree.Element, term: SchemaType) -> None:
         typ = ElementTree.SubElement(dom, "owl:Class", {"rdf:about": str(term.uri)})

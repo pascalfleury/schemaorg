@@ -6,8 +6,8 @@ import unittest
 import rdflib
 
 from schemaorg.jsonld_slice import TermJsonLdIndex
-from schemaorg.model import VocabularyLoader
-from schemaorg.term_view import TermKind, TermSeq, TermViewCatalog
+from schemaorg.model import TermKind, VocabularyLoader
+from schemaorg.term_view import TermSeq, TermViewCatalog
 
 FIXTURE_TTL = """
 @prefix : <https://schema.org/> .
@@ -58,7 +58,9 @@ class TestTermViewAndJsonLdSlice(unittest.TestCase):
     def test_kinds_and_breadcrumbs(self) -> None:
         self.assertEqual(self._view("Person").termType, TermKind.TYPE)
         self.assertEqual(self._view("Number").termType, TermKind.DATATYPE)
-        self.assertEqual(self._view("Integer").termType, TermKind.TYPE)
+        self.assertEqual(self._view("Number").supers.ids, ("DataType",))
+        self.assertIn("Number", self._view("DataType").subs.ids)
+        self.assertEqual(self._view("Integer").termType, TermKind.DATATYPE)
         self.assertEqual(self._view("DayOfWeek").termType, TermKind.ENUMERATION)
         self.assertEqual(
             self._view("Monday").termType, TermKind.ENUMERATIONVALUE

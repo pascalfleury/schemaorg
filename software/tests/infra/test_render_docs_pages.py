@@ -20,6 +20,8 @@ _FIXTURE_TTL = (
     ':Thing a rdfs:Class ; rdfs:label "Thing" .\n'
     ':DataType a rdfs:Class ; rdfs:label "DataType" ; rdfs:subClassOf rdfs:Class .\n'
     ':Text a :DataType, rdfs:Class ; rdfs:label "Text" .\n'
+    ':Boolean a :DataType, rdfs:Class ; rdfs:label "Boolean" .\n'
+    ':True a :Boolean ; rdfs:label "True" .\n'
     ':Org a rdfs:Class ; rdfs:label "Org" ; rdfs:subClassOf :Thing .\n'
     ':Place a rdfs:Class ; rdfs:label "Place" ; rdfs:subClassOf :Thing .\n'
     ':LocalBiz a rdfs:Class ; rdfs:label "LocalBiz" ; rdfs:subClassOf :Org, :Place ;\n'
@@ -96,7 +98,7 @@ class TestRenderDocsPagesTask(unittest.TestCase):
             out.file(Domain.DOCS, "fullrelease.html").read_text(
                 encoding="utf-8"
             ),
-            "next|Unreleased|6|1",
+            "next|Unreleased|8|1",
         )
         self.assertIn(
             "Thing t\n",
@@ -137,6 +139,12 @@ class TestRenderDocsPagesTask(unittest.TestCase):
             self.assertEqual(written, len(pages))
             self.assertIn(
                 "2026-09-16",
+                out.file(Domain.DOCS, "fullrelease.html").read_text(
+                    encoding="utf-8"
+                ),
+            )
+            self.assertIn(
+                'id="term_True"',
                 out.file(Domain.DOCS, "fullrelease.html").read_text(
                     encoding="utf-8"
                 ),

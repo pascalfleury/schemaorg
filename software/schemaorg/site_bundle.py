@@ -16,7 +16,7 @@ from schemaorg.layout import (
     StatsLayout,
     StatsProvider,
 )
-from schemaorg.model import Vocabulary, VocabularyLoader
+from schemaorg.model import VocabularyLoader
 from schemaorg.progress import ProgressReporter
 from schemaorg.sdo_uri import SDO, SdoUri
 from schemaorg.term_view import TermViewCatalog
@@ -31,7 +31,6 @@ class SiteBundle:
     target_version: VersionItem
     current_version: VersionItem
     release_file: Path
-    vocab: Vocabulary
     catalog: TermViewCatalog
     jsonld_index: TermJsonLdIndex
     examples: SchemaExamples
@@ -101,7 +100,6 @@ class SiteBundle:
             target_version=target_version,
             current_version=current_version,
             release_file=release_file,
-            vocab=vocab,
             catalog=catalog,
             jsonld_index=jsonld_index,
             examples=examples,

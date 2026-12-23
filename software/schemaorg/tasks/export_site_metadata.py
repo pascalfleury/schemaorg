@@ -83,7 +83,7 @@ class ExportSiteMetadataTask:
         self.check_required_release_files(release_dir)
 
         artifacts = plan_site_docs(
-            self.bundle.vocab,
+            self.bundle.catalog.vocab,
             self.bundle.target_version,
             release_dir,
             self.output_layout,

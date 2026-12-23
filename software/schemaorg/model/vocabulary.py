@@ -1,216 +1,229 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
+"""Immutable pre-indexed container for the schema.org vocabulary."""
 
-"""Pre-indexed container for the schema.org vocabulary."""
+from __future__ import annotations
 
+from collections import Counter
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Dict, FrozenSet, List, Mapping, Optional, Set, Tuple, Union
+from types import MappingProxyType
 
 from rdflib import URIRef
 
 from schemaorg.model.terms import (
     DataType,
+    DataTypeValue,
     EnumerationValue,
     SchemaProperty,
     SchemaTerm,
     SchemaType,
+    TermKind,
 )
 from schemaorg.sdo_uri import SDO, SdoUri
 from schemaorg.version import VersionItem
 
 
-@dataclass
+def _freeze(raw: Mapping[URIRef, set[URIRef]]) -> Mapping[URIRef, tuple[URIRef, ...]]:
+    return MappingProxyType({u: tuple(sorted(vs, key=str)) for u, vs in raw.items()})
+
+
+def _reachable_types(
+    roots: Iterable[URIRef],
+    subs_raw: Mapping[URIRef, set[URIRef]],
+    terms: Mapping[URIRef, SchemaTerm],
+) -> set[URIRef]:
+    found: set[URIRef] = set()
+    stack = list(roots)
+    while stack:
+        cur = stack.pop()
+        if cur not in found and isinstance(terms.get(cur), SchemaType):
+            found.add(cur)
+            stack.extend(subs_raw.get(cur, ()))
+    return found
+
+
+@dataclass(frozen=True)
 class Vocabulary:
-    """Vocabulary container with precomputed relationship indexes."""
+    """Immutable vocabulary container with single-source TermKind and hierarchy indexes."""
 
-    version: Optional[VersionItem] = None
-    types: Mapping[URIRef, SchemaType] = field(default_factory=dict)
-    properties: Mapping[URIRef, SchemaProperty] = field(default_factory=dict)
-    enum_values: Mapping[URIRef, EnumerationValue] = field(default_factory=dict)
-    datatypes: Mapping[URIRef, DataType] = field(default_factory=dict)
+    version: VersionItem | None = None
+    terms: Mapping[URIRef, SchemaTerm] = field(default_factory=dict)
 
-    enumerations: FrozenSet[URIRef] = field(init=False)
-    declared_properties: Mapping[URIRef, Tuple[URIRef, ...]] = field(init=False)
-    expected_type_for: Mapping[URIRef, Tuple[URIRef, ...]] = field(init=False)
-    subs: Mapping[URIRef, Tuple[URIRef, ...]] = field(init=False)
-    enumeration_members: Mapping[URIRef, Tuple[URIRef, ...]] = field(init=False)
-    ancestors: Mapping[URIRef, Tuple[URIRef, ...]] = field(init=False)
-    all_properties: Mapping[URIRef, Tuple[URIRef, ...]] = field(init=False)
-    supersedes: Mapping[URIRef, Tuple[URIRef, ...]] = field(init=False)
+    kinds: Mapping[URIRef, TermKind] = field(init=False)
+    declared_properties: Mapping[URIRef, tuple[URIRef, ...]] = field(init=False)
+    expected_type_for: Mapping[URIRef, tuple[URIRef, ...]] = field(init=False)
+    parents: Mapping[URIRef, tuple[URIRef, ...]] = field(init=False)
+    subs: Mapping[URIRef, tuple[URIRef, ...]] = field(init=False)
+    enumeration_members: Mapping[URIRef, tuple[URIRef, ...]] = field(init=False)
+    ancestors: Mapping[URIRef, tuple[URIRef, ...]] = field(init=False)
+    all_properties: Mapping[URIRef, tuple[URIRef, ...]] = field(init=False)
+    supersedes: Mapping[URIRef, tuple[URIRef, ...]] = field(init=False)
 
     def __post_init__(self) -> None:
-        self.types = dict(self.types)
-        self.properties = dict(self.properties)
-        self.enum_values = dict(self.enum_values)
-        self.datatypes = (
-            dict(self.datatypes)
-            if self.datatypes
-            else {
-                u: t
-                for u, t in self.types.items()
-                if isinstance(t, DataType)
+        terms = dict(self.terms)
+        declared_raw: dict[URIRef, set[URIRef]] = {}
+        expected_raw: dict[URIRef, set[URIRef]] = {}
+        parents_raw: dict[URIRef, set[URIRef]] = {}
+        subs_raw: dict[URIRef, set[URIRef]] = {}
+        supersedes_raw: dict[URIRef, set[URIRef]] = {}
+
+        for u, term in terms.items():
+            if isinstance(term, SchemaProperty):
+                for d in term.domainIncludes:
+                    declared_raw.setdefault(d, set()).add(u)
+                for r in term.rangeIncludes:
+                    expected_raw.setdefault(r, set()).add(u)
+
+            parent_cls = (
+                SchemaProperty if isinstance(term, SchemaProperty) else SchemaType
+            )
+            direct = {
+                sup for sup in term.supers if isinstance(terms.get(sup), parent_cls)
             }
+            if direct:
+                parents_raw[u] = direct
+                for parent in direct:
+                    subs_raw.setdefault(parent, set()).add(u)
+
+            for target in term.supersededBy:
+                supersedes_raw.setdefault(target, set()).add(u)
+
+        # Compute enumeration and datatype class trees from rdfs:subClassOf before
+        # adding rdf:type datatype parent links so non-datatype rdf:types cannot leak.
+        enum_set = _reachable_types((SDO.Enumeration,), subs_raw, terms)
+        dt_class_set = _reachable_types(
+            (u for u, t in terms.items() if isinstance(t, DataType)),
+            subs_raw,
+            terms,
         )
 
-        all_terms: Dict[URIRef, SchemaTerm] = {
-            **self.types,
-            **self.datatypes,
-            **self.properties,
-            **self.enum_values,
-        }
+        # DataType children (Boolean -> DataType, True -> Boolean) link via rdf:type.
+        for u, term in terms.items():
+            if isinstance(term, (DataType, DataTypeValue)):
+                dt_parents = {
+                    rt for rt in term.rdf_types if rt != u and rt in dt_class_set
+                }
+                if dt_parents:
+                    parents_raw.setdefault(u, set()).update(dt_parents)
+                    for parent in dt_parents:
+                        subs_raw.setdefault(parent, set()).add(u)
 
-        declared_raw: Dict[URIRef, Set[URIRef]] = {}
-        expected_raw: Dict[URIRef, Set[URIRef]] = {}
-        subs_raw: Dict[URIRef, Set[URIRef]] = {}
-        supersedes_raw: Dict[URIRef, Set[URIRef]] = {}
+        enum_members_raw: dict[URIRef, set[URIRef]] = {}
+        for u, term in terms.items():
+            if isinstance(term, EnumerationValue):
+                for rt in term.rdf_types:
+                    if rt in enum_set:
+                        enum_members_raw.setdefault(rt, set()).add(u)
 
-        for p in self.properties.values():
-            for d in p.domainIncludes:
-                declared_raw.setdefault(d, set()).add(p.uri)
-            for r in p.rangeIncludes:
-                expected_raw.setdefault(r, set()).add(p.uri)
-            for sup in p.supers:
-                if SdoUri(sup).is_sdo():
-                    subs_raw.setdefault(sup, set()).add(p.uri)
+        parents = _freeze(parents_raw)
+        memo: dict[URIRef, tuple[URIRef, ...]] = {}
 
-        for t in self.types.values():
-            for sup in t.supers:
-                if SdoUri(sup).is_sdo():
-                    subs_raw.setdefault(sup, set()).add(t.uri)
-
-        for ev in self.enum_values.values():
-            for sup in ev.supers:
-                if SdoUri(sup).is_sdo():
-                    subs_raw.setdefault(sup, set()).add(ev.uri)
-
-        # DataType children (Boolean -> DataType, True -> Boolean) are linked via rdf:type.
-        for dt in self.datatypes.values():
-            for rt in dt.rdf_types:
-                if rt in self.datatypes and rt != dt.uri:
-                    subs_raw.setdefault(rt, set()).add(dt.uri)
-
-        for term in all_terms.values():
-            for target in term.supersededBy:
-                supersedes_raw.setdefault(target, set()).add(term.uri)
-
-        enum_set: Set[URIRef] = set()
-        if SDO.Enumeration in self.types:
-            stack = [SDO.Enumeration]
-            while stack:
-                cur = stack.pop()
-                if cur not in enum_set and cur in self.types:
-                    enum_set.add(cur)
-                    stack.extend(subs_raw.get(cur, ()))
-
-        enum_members_raw: Dict[URIRef, Set[URIRef]] = {}
-        for ev in self.enum_values.values():
-            for rt in ev.rdf_types:
-                if rt in enum_set:
-                    enum_members_raw.setdefault(rt, set()).add(ev.uri)
-
-        self.enumerations = frozenset(enum_set)
-        self.declared_properties = {
-            u: tuple(sorted(ps, key=str)) for u, ps in declared_raw.items()
-        }
-        self.expected_type_for = {
-            u: tuple(sorted(ps, key=str)) for u, ps in expected_raw.items()
-        }
-        self.subs = {
-            u: tuple(sorted(cs, key=str)) for u, cs in subs_raw.items()
-        }
-        self.enumeration_members = {
-            u: tuple(sorted(ms, key=str)) for u, ms in enum_members_raw.items()
-        }
-        self.supersedes = {
-            u: tuple(sorted(ss, key=str)) for u, ss in supersedes_raw.items()
-        }
-
-        memo: Dict[URIRef, Tuple[URIRef, ...]] = {}
-
-        def _ancestors(u: URIRef, visiting: FrozenSet[URIRef]) -> Tuple[URIRef, ...]:
+        def _ancestors(u: URIRef, visiting: frozenset[URIRef]) -> tuple[URIRef, ...]:
             if u in memo:
                 return memo[u]
             if u in visiting:
                 raise ValueError(f"Cycle in hierarchy involving {u}")
-            term = all_terms.get(u)
-            if term is None:
-                return ()
-            supers = sorted(getattr(term, "supers", ()), key=str)
-            raw: List[URIRef] = []
-            next_visiting = visiting | {u}
-            for sup in supers:
-                if sup not in all_terms:
-                    continue
+            raw: list[URIRef] = []
+            for sup in parents.get(u, ()):
                 raw.append(sup)
-                raw.extend(_ancestors(sup, next_visiting))
-            dedup_rev: List[URIRef] = []
-            for item in reversed(raw):
-                if item not in dedup_rev:
-                    dedup_rev.append(item)
-            res = tuple(reversed(dedup_rev))
-            memo[u] = res
-            return res
+                raw.extend(_ancestors(sup, visiting | {u}))
+            memo[u] = tuple(reversed(dict.fromkeys(reversed(raw))))
+            return memo[u]
 
-        self.ancestors = {u: _ancestors(u, frozenset()) for u in all_terms}
+        ancestors = {u: _ancestors(u, frozenset()) for u in terms}
+        kinds: dict[URIRef, TermKind] = {}
+        for u, term in terms.items():
+            if isinstance(term, SchemaProperty):
+                kinds[u] = TermKind.PROPERTY
+            elif isinstance(term, EnumerationValue):
+                kinds[u] = TermKind.ENUMERATIONVALUE
+            elif isinstance(term, DataTypeValue):
+                kinds[u] = TermKind.DATATYPE
+            elif u in enum_set:
+                kinds[u] = TermKind.ENUMERATION
+            elif u in dt_class_set:
+                kinds[u] = TermKind.DATATYPE
+            else:
+                kinds[u] = TermKind.TYPE
 
-        all_properties: Dict[URIRef, Tuple[URIRef, ...]] = {}
-        for u in (*self.types, *self.datatypes, *self.enum_values):
-            if u in all_properties:
-                continue
-            props: Set[URIRef] = set(self.declared_properties.get(u, ()))
-            for anc in self.ancestors.get(u, ()):
-                props.update(self.declared_properties.get(anc, ()))
-            all_properties[u] = tuple(sorted(props, key=str))
-        self.all_properties = all_properties
-
-    def term(self, uri: Union[URIRef, str]) -> Optional[SchemaTerm]:
-        u = SdoUri(uri).uri
-        return (
-            self.types.get(u)
-            or self.properties.get(u)
-            or self.enum_values.get(u)
-            or self.datatypes.get(u)
-        )
-
-    def all_terms(self) -> Dict[URIRef, SchemaTerm]:
-        return {
-            **self.types,
-            **self.datatypes,
-            **self.properties,
-            **self.enum_values,
+        declared = _freeze(declared_raw)
+        all_props = {
+            u: tuple(
+                sorted(
+                    {
+                        *declared.get(u, ()),
+                        *(p for anc in ancestors[u] for p in declared.get(anc, ())),
+                    },
+                    key=str,
+                )
+            )
+            for u, term in terms.items()
+            if not isinstance(term, SchemaProperty)
         }
 
-    def layer(self, uri: Union[URIRef, str]) -> str:
+        for name, value in (
+            ("terms", MappingProxyType(terms)),
+            ("kinds", MappingProxyType(kinds)),
+            ("declared_properties", declared),
+            ("expected_type_for", _freeze(expected_raw)),
+            ("parents", parents),
+            ("subs", _freeze(subs_raw)),
+            ("enumeration_members", _freeze(enum_members_raw)),
+            ("ancestors", MappingProxyType(ancestors)),
+            ("all_properties", MappingProxyType(all_props)),
+            ("supersedes", _freeze(supersedes_raw)),
+        ):
+            object.__setattr__(self, name, value)
+
+    def term(self, uri: URIRef | str) -> SchemaTerm | None:
+        return self.terms.get(SdoUri(uri).uri)
+
+    def kind_of(self, uri: URIRef | str) -> TermKind:
+        return self.kinds.get(SdoUri(uri).uri, TermKind.REFERENCE)
+
+    def layer(self, uri: URIRef | str) -> str:
         t = self.term(uri)
         if not t or not t.isPartOf:
             return "core"
         return SdoUri(t.isPartOf[0]).layer() or "core"
 
-    def enumeration_parents(self, term: EnumerationValue) -> Tuple[URIRef, ...]:
-        return tuple(
-            sorted((rt for rt in term.rdf_types if rt in self.enumerations), key=str)
-        )
+    def enumeration_parents(self, term: EnumerationValue) -> tuple[URIRef, ...]:
+        enums = (rt for rt in term.rdf_types if self.kinds.get(rt) == TermKind.ENUMERATION)
+        return tuple(sorted(enums, key=str))
 
-    def term_counts(self) -> Dict[str, int]:
-        """Return term counts by kind."""
-        dt_roots = (self.datatypes.keys() & self.types.keys()) - {SDO.DataType}
-        dt_classes = {
-            u
-            for u in self.types
-            if u in dt_roots or not dt_roots.isdisjoint(self.ancestors.get(u, ()))
-        }
-        properties = len(self.properties)
-        enums = len(self.enumerations)
-        enumvals = len(self.enum_values)
-        datatypes = len(dt_classes) + len(self.datatypes.keys() - self.types.keys())
-        types = len(
-            self.types.keys() - self.enumerations - dt_classes - {SDO.DataType}
-        )
+    def term_counts(self) -> dict[str, int]:
+        """Return term counts by kind, derived directly from self.kinds."""
+        counts = Counter(self.kinds.values())
         return {
-            "Type": types,
-            "Property": properties,
-            "Datatype": datatypes,
-            "Enumeration": enums,
-            "Enumerationvalue": enumvals,
-            "All": types + properties + datatypes + enums + enumvals,
+            **{
+                k.value: counts.get(k, 0)
+                for k in TermKind
+                if k != TermKind.REFERENCE
+            },
+            "All": len(self.terms),
         }
+
+    def parent_paths(self, uri: URIRef | str) -> tuple[tuple[str, ...], ...]:
+        """Return all root-to-term breadcrumb paths from the unified hierarchy."""
+        target = SdoUri(uri).uri
+        if target not in self.terms:
+            return ()
+
+        def walk(u: URIRef, seen: frozenset[URIRef]) -> list[tuple[str, ...]]:
+            cur = self.terms[u]
+            ps = set(self.parents.get(u, ()))
+            if isinstance(cur, EnumerationValue):
+                ps.update(self.enumeration_parents(cur))
+            ordered = sorted(
+                (p for p in ps if p not in seen),
+                key=lambda p: SdoUri(p).term_name(),
+            )
+            if not ordered:
+                return [(cur.id,)]
+            return [
+                (*path, cur.id) for p in ordered for path in walk(p, seen | {u})
+            ]
+
+        paths = walk(target, frozenset())
+        if self.kinds[target] == TermKind.PROPERTY:
+            paths = [("Thing", "Property", *p) for p in paths]
+        return tuple(paths)

@@ -13,6 +13,7 @@ import rdflib
 
 from schemaorg import constants, markdown
 from schemaorg.model import (
+    DataTypeValue,
     EnumerationValue,
     SchemaProperty,
     SchemaTerm,
@@ -119,7 +120,9 @@ class CsvRenderer:
             "inverseOf": uriwrap(term.inverseOf),
         }
 
-    def _type_row(self, term: SchemaType | EnumerationValue) -> Row:
+    def _type_row(
+        self, term: SchemaType | EnumerationValue | DataTypeValue
+    ) -> Row:
         vocab = self.vocab
         row = {
             **self._base_row(term),
@@ -138,10 +141,10 @@ class CsvRenderer:
         typedata: list[Row] = []
         propdata: list[Row] = []
 
-        for term in self.vocab.all_terms().values():
+        for term in self.vocab.terms.values():
             if isinstance(term, SchemaProperty):
                 propdata.append(self._property_row(term))
-            elif isinstance(term, (SchemaType, EnumerationValue)):
+            elif isinstance(term, (SchemaType, EnumerationValue, DataTypeValue)):
                 typedata.append(self._type_row(term))
 
         by_id = operator.itemgetter("id")

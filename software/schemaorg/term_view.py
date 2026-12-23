@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-import enum
 import functools
 from typing import TypeVar
 
@@ -17,6 +16,7 @@ from schemaorg.model import (
     EnumerationValue,
     SchemaProperty,
     SchemaTerm,
+    TermKind,
     Vocabulary,
 )
 from schemaorg.sdo_uri import SDO, SdoUri
@@ -24,17 +24,6 @@ from schemaorg.sdo_uri import SDO, SdoUri
 _PURE_ENUM_ANCESTORS: frozenset[URIRef] = frozenset(
     {SDO.Thing, SDO.Intangible, SDO.Enumeration}
 )
-
-
-class TermKind(enum.StrEnum):
-    """Display classification used by Jinja2 term and docs templates."""
-
-    TYPE = "Type"
-    PROPERTY = "Property"
-    DATATYPE = "Datatype"
-    ENUMERATION = "Enumeration"
-    ENUMERATIONVALUE = "Enumerationvalue"
-    REFERENCE = "Reference"
 
 
 @dataclass(frozen=True)
@@ -70,9 +59,9 @@ class TermView:
     def label(self) -> str:
         return self._term.label or self._term.id
 
-    @functools.cached_property
+    @property
     def termType(self) -> TermKind:
-        return self._catalog.kind_of(self._term)
+        return self._catalog.vocab.kinds[self._term.uri]
 
     @functools.cached_property
     def comment(self) -> str:
@@ -123,10 +112,11 @@ class TermView:
 
     @functools.cached_property
     def supers(self) -> TermSeq[TermView | ReferenceView]:
-        raw = sorted(
-            getattr(self._term, "supers", ()),
-            key=lambda u: SdoUri(u).term_name(),
-        )
+        parent_uris = {
+            *self._term.supers,
+            *self._catalog.vocab.parents.get(self._term.uri, ()),
+        }
+        raw = sorted(parent_uris, key=lambda u: SdoUri(u).term_name())
         return self._catalog.views_or_refs(raw)
 
     @functools.cached_property
@@ -138,7 +128,7 @@ class TermView:
     @functools.cached_property
     def equivalents(self) -> TermSeq[TermView | ReferenceView]:
         raw = sorted(
-            getattr(self._term, "equivalents", ()),
+            self._term.equivalents,
             key=lambda u: self._catalog.prefixed_id(str(u)),
         )
         return self._catalog.views_or_refs(raw)
@@ -210,7 +200,7 @@ class TermView:
 
     @functools.cached_property
     def superPaths(self) -> tuple[tuple[str, ...], ...]:
-        return self._catalog.parent_paths(self._term)
+        return self._catalog.vocab.parent_paths(self._term.uri)
 
 
 _TView = TypeVar("_TView", bound=TermView | ReferenceView, covariant=True)
@@ -228,7 +218,7 @@ class TermSeq(tuple[_TView, ...]):
 
 
 class TermViewCatalog:
-    """Memoized TermView lookup, prefix formatting, and breadcrumb paths."""
+    """Memoized TermView lookup and prefix formatting."""
 
     def __init__(
         self,
@@ -242,7 +232,8 @@ class TermViewCatalog:
         )
         self.collaborators = collaborators
         self._views: dict[URIRef, TermView] = {
-            u: TermView(t, self) for u, t in self.vocab.all_terms().items()
+            u: TermView(self.vocab.terms[u], self)
+            for u in sorted(self.vocab.terms, key=str)
         }
 
     @classmethod
@@ -255,27 +246,15 @@ class TermViewCatalog:
         ns = {str(p): str(u) for p, u in graph.namespaces() if str(p)}
         return cls(vocab=vocab, namespaces=ns, collaborators=collaborators)
 
-    def kind_of(self, term: SchemaTerm) -> TermKind:
-        if isinstance(term, SchemaProperty):
-            return TermKind.PROPERTY
-        if isinstance(term, EnumerationValue):
-            return TermKind.ENUMERATIONVALUE
-        if term.uri in self.vocab.enumerations:
-            return TermKind.ENUMERATION
-        if term.uri in self.vocab.datatypes:
-            return TermKind.DATATYPE
-        return TermKind.TYPE
-
     def get(self, uri_or_id: URIRef | str) -> TermView | None:
         if not uri_or_id:
             return None
         return self._views.get(SdoUri(uri_or_id).uri)
 
     def all_views(self, layer: str | None = None) -> list[TermView]:
-        views = sorted(self._views.values(), key=lambda v: str(v._term.uri))
         if not layer:
-            return views
-        return [v for v in views if self.vocab.layer(v._term.uri) == layer]
+            return list(self._views.values())
+        return [v for v in self._views.values() if self.vocab.layer(v._term.uri) == layer]
 
     def views(self, uris: Iterable[URIRef]) -> TermSeq[TermView]:
         return TermSeq(
@@ -301,50 +280,3 @@ class TermViewCatalog:
                 if local and not any(c in local for c in "/#:"):
                     return f"{prefix}:{local}"
         return uri
-
-    def parent_paths(self, term: SchemaTerm) -> tuple[tuple[str, ...], ...]:
-        pstacks: list[list[str]] = [[]]
-
-        def walk(cur: SchemaTerm, cstack: list[str]) -> None:
-            cstack.insert(0, cur.id)
-            sup_ids = sorted(
-                SdoUri(u).term_name() for u in getattr(cur, "supers", ())
-            )
-            if isinstance(cur, EnumerationValue):
-                for rt in self.vocab.enumeration_parents(cur):
-                    ep_id = SdoUri(rt).term_name()
-                    if ep_id not in sup_ids:
-                        sup_ids.append(ep_id)
-            parents = [
-                parent
-                for sid in sup_ids
-                if SdoUri(sid).is_sdo()
-                and sid not in cstack
-                and (parent := self.vocab.term(sid)) is not None
-            ]
-            if parents:
-                branches = [cstack]
-                for _ in range(1, len(parents)):
-                    branch = cstack[:]
-                    branches.append(branch)
-                    pstacks.append(branch)
-                for parent, branch in zip(parents, branches):
-                    walk(parent, branch)
-
-        walk(term, pstacks[0])
-
-        tt = self.kind_of(term)
-        for s in pstacks:
-            inserts: list[str] = []
-            if tt == TermKind.PROPERTY:
-                inserts = ["Property", "Thing"]
-            elif tt == TermKind.DATATYPE and s[0] != "DataType":
-                inserts = ["DataType"]
-            elif tt == TermKind.TYPE and s[0] != "DataType":
-                base = self.vocab.term(s[0])
-                if base is not None and self.kind_of(base) == TermKind.DATATYPE:
-                    inserts = ["DataType"]
-            for ins in inserts:
-                s.insert(0, ins)
-
-        return tuple(tuple(s) for s in pstacks)
