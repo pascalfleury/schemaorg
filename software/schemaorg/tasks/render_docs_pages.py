@@ -152,14 +152,19 @@ class RenderDocsPagesTask:
                 {"title": "Full schema hierarchy", "listings": listings},
             )
         if page == "FullRelease":
-            node_listings = [_build_listing(cat, "Thing", "Type hierarchy")]
-            kinds = cat.vocab.kinds
+            live_cat = TermViewCatalog(
+                vocab=cat.vocab.without_retired(),
+                namespaces=dict(cat.namespaces),
+                collaborators=cat.collaborators,
+            )
+            node_listings = [_build_listing(live_cat, "Thing", "Type hierarchy")]
+            kinds = live_cat.vocab.kinds
             types = sorted(
-                cat.views(u for u, k in kinds.items() if k != TermKind.PROPERTY),
+                live_cat.views(u for u, k in kinds.items() if k != TermKind.PROPERTY),
                 key=lambda t: t.id,
             )
             properties = sorted(
-                cat.views(u for u, k in kinds.items() if k == TermKind.PROPERTY),
+                live_cat.views(u for u, k in kinds.items() if k == TermKind.PROPERTY),
                 key=lambda t: t.id,
             )
             extra_vars: dict[str, Any] = {

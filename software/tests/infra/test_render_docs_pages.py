@@ -205,6 +205,38 @@ class TestRenderDocsPagesTask(unittest.TestCase):
             self.assertEqual([s.id for s in live.subs], ["Child"])
             self.assertFalse(live.subs[0].repeat)
 
+    def test_full_release_omits_retired_properties_and_references(self) -> None:
+        ttl = (
+            _FIXTURE_TTL
+            + ':OldType a rdfs:Class ; rdfs:label "OldType" ; rdfs:subClassOf :Thing ;\n'
+            "    :isPartOf <https://attic.schema.org> .\n"
+            ':oldProp a rdf:Property ; rdfs:label "oldProp" ; :domainIncludes :Thing ;\n'
+            "    :rangeIncludes :OldType ; :isPartOf <https://attic.schema.org> .\n"
+            ':liveProp a rdf:Property ; rdfs:label "liveProp" ; :domainIncludes :Thing, :OldType ;\n'
+            "    :rangeIncludes :Text, :OldType .\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            _, bundle, _ = build_site_fixture(
+                tmp_root,
+                ttl,
+                use_real_templates=True,
+                version_ref="30.1",
+            )
+            out = OutputLayout(tmp_root / "site")
+            RenderDocsPagesTask(
+                bundle=bundle,
+                output_layout=out,
+                page_names=("FullRelease",),
+                progress=NullProgressReporter(),
+            ).run()
+            html = out.file(Domain.DOCS, "fullrelease.html").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn('id="term_liveProp"', html)
+            self.assertNotIn("OldType", html)
+            self.assertNotIn("oldProp", html)
+
 
 if __name__ == "__main__":
     unittest.main()
