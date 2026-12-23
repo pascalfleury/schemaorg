@@ -62,7 +62,7 @@ from schemaorg.release.metadata import (
 from schemaorg.release.process import ReleaseProcess
 from schemaorg.rich_ext import configure_rich_logging
 from schemaorg.version import VersionItem
-from scripts.build import BuildOptions, run_build
+from schemaorg.build import BuildOptions, run_build
 
 EditorFn = Callable[[str], str]
 ClipboardFn = Callable[[str], None]

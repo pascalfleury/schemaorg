@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from rich.console import Console
 
-from schemaorg import constants
+from schemaorg import build as build_pipeline, constants
 from schemaorg.executor import SEQUENTIAL
 from schemaorg.layout import InputLayout
 from schemaorg.progress import NullProgressReporter, RichProgressReporter
@@ -329,7 +329,7 @@ class TestBuildCliExecution(unittest.TestCase):
             keep_file = default_site / "existing.html"
             keep_file.write_text("keep", encoding="utf-8")
 
-            with self.assertLogs("scripts.build", level="ERROR"):
+            with self.assertLogs("schemaorg.build", level="ERROR"):
                 rc = build_cli.run_build(
                     options=build_cli.parse_args(
                         ["--no-schema", "--no-validate"]
@@ -350,7 +350,7 @@ class TestBuildCliExecution(unittest.TestCase):
             default_site, tests_dir = _create_mini_repo(root)
             seq = SEQUENTIAL
 
-            with self.assertLogs("scripts.build", level="ERROR"):
+            with self.assertLogs("schemaorg.build", level="ERROR"):
                 rc = build_cli.run_build(
                     options=build_cli.parse_args(
                         ["--no-schema", "--no-site", "--no-tests"]
@@ -510,7 +510,7 @@ class TestBuildCliExecution(unittest.TestCase):
             out_dir.mkdir()
             keep_site = out_dir / "existing.html"
             keep_site.write_text("keep", encoding="utf-8")
-            with self.assertLogs("scripts.build", level="WARNING") as logs:
+            with self.assertLogs("schemaorg.build", level="WARNING") as logs:
                 rc = build_cli.run_build(
                     options=build_cli.parse_args(
                         ["-o", str(out_dir), "--no-validate"]
@@ -553,7 +553,7 @@ class TestBuildCliExecution(unittest.TestCase):
 
             # Validation-only with -o pointing at an empty dir fails with EX_CONFIG (no silent fallback).
             empty_out = Path(tmp) / "empty_validate_out"
-            with self.assertLogs("scripts.build", level="ERROR"):
+            with self.assertLogs("schemaorg.build", level="ERROR"):
                 rc_val = build_cli.run_build(
                     options=build_cli.parse_args([
                         "-o", str(empty_out),
@@ -651,7 +651,9 @@ class TestBuildCliExecution(unittest.TestCase):
                     progress=NullProgressReporter(),
                     cpu_executor=SEQUENTIAL,
                 )
-            with patch.object(build_cli, "TaskExecutor", wraps=build_cli.TaskExecutor) as mock_exec:
+            with patch.object(
+                build_pipeline, "TaskExecutor", wraps=build_pipeline.TaskExecutor
+            ) as mock_exec:
                 rc = build_cli.run_build(
                     options=opts,
                     input_layout=InputLayout(root),

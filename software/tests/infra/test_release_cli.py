@@ -554,7 +554,7 @@ class TestReleaseCli(unittest.TestCase):
                 editor_called = True
                 return text
 
-            with self.assertLogs("scripts.build", level="ERROR") as logs:
+            with self.assertLogs("schemaorg.build", level="ERROR") as logs:
                 rc, transcript = _run(repo_dir, "", editor_fn=fail_if_called)
             self.assertEqual(rc, 1)
             self.assertTrue(any("Unit tests failed" in m for m in logs.output))
@@ -986,11 +986,11 @@ class TestReleaseCli(unittest.TestCase):
                 def instrumented_build(*args: Any, **kwargs: Any) -> int:
                     nonlocal call_num
                     call_num += 1
-                    logging.getLogger("scripts.build").warning(
+                    logging.getLogger("schemaorg.build").warning(
                         "synthetic warning call %d", call_num
                     )
                     progress_log.warning("synthetic progress warning %d", call_num)
-                    logging.getLogger("scripts.build").error(
+                    logging.getLogger("schemaorg.build").error(
                         "synthetic error call %d", call_num
                     )
                     return real_run_build(*args, **kwargs)
