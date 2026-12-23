@@ -41,7 +41,8 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from gcloud import deploy as gcloud_deploy
+import gcloud as gcloud_deploy
+from gcloud import interactive as gcloud_ui
 from schemaorg import constants
 from schemaorg.executor import TaskExecutor
 from schemaorg.layout import Domain, InputLayout, NEXT_VERSION
@@ -534,7 +535,7 @@ def _run_preflight(
     preflight_target = (
         gcloud_deploy.TARGETS["prod"] if release_mode else staging_target
     )
-    if not gcloud_deploy.preflight_interactive(
+    if not gcloud_ui.preflight_interactive(
         preflight_target,
         gcloud_dir=process.input_layout.dir(Domain.GCLOUD),
         console=console,
@@ -787,7 +788,7 @@ def _run_release_body(
         _print_recovery_hint(out, METADATA_FILES, release_dir_rel)
         return build_rc
 
-    selected_target = gcloud_deploy.prompt_target(
+    selected_target = gcloud_ui.prompt_target(
         out, release_mode=release_mode, default_staging=staging_target
     )
 
@@ -798,9 +799,9 @@ def _run_release_body(
         if git_rc or not pushed:
             return git_rc
 
-    outcome = gcloud_deploy.DeployOutcome()
+    outcome = gcloud_ui.DeployOutcome()
     if selected_target is not None:
-        outcome = gcloud_deploy.deploy_interactive(
+        outcome = gcloud_ui.deploy_interactive(
             selected_target,
             site_dir=repo_root / Domain.SITE,
             releases_src_dir=process.input_layout.dir(Domain.RELEASE),

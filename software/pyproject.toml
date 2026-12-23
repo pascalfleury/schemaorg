@@ -32,7 +32,7 @@ dev = [
 build = "scripts.build:main"
 release = "scripts.release:main"
 dev_server = "scripts.devserv:main"
-gcloud_deploy = "gcloud.deploy:main"
+gcloud_deploy = "scripts.gcloud_deploy:main"
 
 # Single-stage aliases (prepopulated flags on scripts.build)
 build_schema = "scripts.build:main_schema"

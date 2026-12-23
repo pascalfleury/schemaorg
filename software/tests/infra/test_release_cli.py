@@ -19,7 +19,7 @@ from unittest import mock
 import pyperclip  # type: ignore[import-untyped]
 from rich.console import Console
 
-from gcloud.deploy import TARGETS, staging_target
+from gcloud import TARGETS, staging_target
 from schemaorg import constants
 from schemaorg.executor import SEQUENTIAL
 from schemaorg.progress import (

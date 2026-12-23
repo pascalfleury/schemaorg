@@ -13,27 +13,28 @@ from unittest import mock
 
 from rich.console import Console
 
-from gcloud.deploy import (
+from gcloud import (
     TARGETS,
     AppEngineTarget,
-    DeployOutcome,
     PreflightResult,
     TrafficMigrationError,
     appengine_version_id,
     deploy,
-    deploy_interactive,
     describe_deploy,
     is_official_repo_url,
-    parse_args,
     preflight,
-    preflight_interactive,
-    prompt_staging_target,
-    prompt_target,
     retry_command,
-    run_cli,
     staging_target,
     version_url,
 )
+from gcloud.interactive import (
+    DeployOutcome,
+    deploy_interactive,
+    preflight_interactive,
+    prompt_staging_target,
+    prompt_target,
+)
+from scripts.gcloud_deploy import parse_args, run_cli
 
 
 def _make_console(width: int = 120) -> tuple[Console, io.StringIO]:
@@ -1113,6 +1114,23 @@ class TestGcloudDeploy(unittest.TestCase):
             "https://evil.com/\nhttps://github.com/schemaorg/schemaorg.git",
         ):
             self.assertFalse(is_official_repo_url(bad_url), repr(bad_url))
+
+    def test_gcloud_targets_and_client_avoid_rdflib_and_rich_imports(self) -> None:
+        import sys
+
+        probe = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys, gcloud.targets, gcloud.client; "
+                "assert 'rdflib' not in sys.modules, 'rdflib imported'; "
+                "assert 'rich' not in sys.modules, 'rich imported'",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(probe.returncode, 0, probe.stderr)
 
 
 if __name__ == "__main__":
