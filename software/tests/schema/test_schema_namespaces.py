@@ -10,7 +10,7 @@ from schemaorg import constants
 from schemaorg.graph_loader import GraphLoader, validate_schema_namespaces
 from schemaorg.layout import Domain, InputLayout, Issues
 from schemaorg.sdo_uri import SdoUri
-from schemaorg.testing import SchemaGraphTestCase
+from tests.support.fixtures import SchemaGraphTestCase
 
 
 class SchemaNamespaceTests(SchemaGraphTestCase):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from schemaorg.testing import SchemaGraphTestCase
+from tests.support.fixtures import SchemaGraphTestCase
 
 
 class SchemaPropertyTests(SchemaGraphTestCase):

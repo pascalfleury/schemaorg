@@ -29,7 +29,7 @@ from schemaorg.progress import (
 )
 from schemaorg.release.git_repo import GitRepo
 from schemaorg.rich_ext import configure_rich_logging
-from schemaorg.testing import (
+from tests.support.fixtures import (
     MINI_TTL as _MINI_TTL,
     create_mini_repo as _create_mini_repo,
 )

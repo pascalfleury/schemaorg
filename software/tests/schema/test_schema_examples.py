@@ -6,7 +6,7 @@ import json
 import logging
 import unittest
 
-from schemaorg.testing import load_examples
+from tests.support.fixtures import load_examples
 from schemaorg import constants
 from schemaorg.examples import SchemaExamples
 from schemaorg.layout import Domain, InputLayout

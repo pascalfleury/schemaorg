@@ -11,10 +11,10 @@ from rdflib.plugins.sparql import prepareQuery
 
 from schemaorg import constants
 from schemaorg.graph_loader import GraphLoader
-from schemaorg.issue_graph_test_case import IssueGraphTestCase
+from tests.support.issue_graph_test_case import IssueGraphTestCase
 from schemaorg.layout import BASE_SCHEMA, Domain, InputLayout, Issues
 from schemaorg.sdo_uri import SdoUri
-from schemaorg.testing import query_graph
+from tests.support.fixtures import query_graph
 
 _ALL_TERMS_QUERY = prepareQuery("""
 PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>

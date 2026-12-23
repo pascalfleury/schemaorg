@@ -9,7 +9,7 @@ import unittest
 import rdflib
 
 from schemaorg.layout import Domain, InputLayout, Issues
-from schemaorg.issue_graph_test_case import IssueGraphTestCase
+from tests.support.issue_graph_test_case import IssueGraphTestCase
 
 
 def _write_synthetic_issues_repo(root: Path) -> Issues:

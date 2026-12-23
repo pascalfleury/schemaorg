@@ -11,7 +11,7 @@ from schemaorg.tasks.render_term_pages import (
     RenderTermPagesTask,
     term_output_path,
 )
-from schemaorg.testing import build_site_fixture
+from tests.support.fixtures import build_site_fixture
 
 _FIXTURE_TTL = (
     "@prefix : <https://schema.org/> .\n"

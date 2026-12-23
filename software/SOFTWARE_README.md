@@ -105,6 +105,9 @@ build_site --pages PendingHome
 # Run the test + SHACL validation checks executed in CI
 build --no-schema --no-site
 
+# Run a single unit test file directly
+PYTHONPATH=software python3 -m unittest software/tests/infra/test_build_cli.py
+
 # Build into an isolated scratch directory without touching data/releases/
 build -o /tmp/sdo-preview
 dev_server --dir /tmp/sdo-preview

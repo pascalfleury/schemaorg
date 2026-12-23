@@ -10,7 +10,7 @@ from schemaorg import markdown
 from schemaorg.model import TermKind, Vocabulary
 from schemaorg.sdo_uri import SdoUri
 from schemaorg.term_view import TermView, TermViewCatalog
-from schemaorg.testing import load_catalog, load_vocab
+from tests.support.fixtures import load_catalog, load_vocab
 
 TYPECOUNT_UPPERBOUND = 1500
 TYPECOUNT_LOWERBOUND = 500

@@ -11,7 +11,7 @@ from schemaorg.tasks.render_docs_pages import (
     ListingNode,
     RenderDocsPagesTask,
 )
-from schemaorg.testing import build_site_fixture
+from tests.support.fixtures import build_site_fixture
 
 _FIXTURE_TTL = (
     "@prefix : <https://schema.org/> .\n"

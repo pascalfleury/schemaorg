@@ -7,7 +7,7 @@ import unittest
 
 import rdflib
 
-from schemaorg.testing import SchemaGraphTestCase
+from tests.support.fixtures import SchemaGraphTestCase
 
 
 class SchemaHierarchyTests(SchemaGraphTestCase):

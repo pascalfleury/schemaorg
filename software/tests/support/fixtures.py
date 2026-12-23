@@ -54,8 +54,6 @@ _MINI_DOCS_TEMPLATES: tuple[str, ...] = (
     "Schemas.j2",
     "Full.j2",
     "FullRelease.j2",
-    "Collabs.j2",
-    "Collab.j2",
 )
 
 

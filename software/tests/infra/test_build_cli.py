@@ -15,7 +15,7 @@ from schemaorg import constants
 from schemaorg.executor import SEQUENTIAL
 from schemaorg.layout import InputLayout
 from schemaorg.progress import NullProgressReporter, RichProgressReporter
-from schemaorg.testing import (
+from tests.support.fixtures import (
     MINI_EXAMPLE as _MINI_EXAMPLE,
     MINI_TTL as _MINI_TTL,
     create_mini_repo as _create_mini_repo,

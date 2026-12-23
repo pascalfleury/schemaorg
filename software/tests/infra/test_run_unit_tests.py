@@ -319,6 +319,7 @@ class TestRunUnitTestsTask(unittest.TestCase):
 
         logger = logging.getLogger("test.run_split")
         reporter = LogProgressReporter(logger=logger, log_steps=False)
+        path_before = list(sys.path)
         with self.assertLogs(None, level=logging.INFO) as captured:
             summary = RunUnitTestsTask(
                 tests_dir=split_root,
@@ -326,6 +327,7 @@ class TestRunUnitTestsTask(unittest.TestCase):
                 executor=TaskExecutor(max_workers=2),
             ).run()
 
+        self.assertEqual(sys.path, path_before)
         self.assertEqual(summary.total_run, 5)
         self.assertEqual(summary.failure_count, 1)
         self.assertEqual(summary.error_count, 0)

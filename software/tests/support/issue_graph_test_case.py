@@ -13,7 +13,7 @@ import rdflib
 from schemaorg import constants
 from schemaorg.graph_loader import GraphLoader
 from schemaorg.layout import BASE_SCHEMA, InputLayout, Issues
-from schemaorg.testing import load_base_graph
+from tests.support.fixtures import load_base_graph
 
 
 class IssueGraphTestCase(unittest.TestCase):

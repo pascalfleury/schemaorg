@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import copy
 from dataclasses import dataclass
 import fnmatch
@@ -26,6 +26,18 @@ from schemaorg.progress import ProgressReporter, TaskProgress
 _SHARD_SIZE: int = 4
 _BASE_GROUP: str = "base"
 _TEST_PATTERN: str = "test*.py"
+
+
+@contextmanager
+def _sys_path_entry(path: str) -> Iterator[None]:
+    added = path not in sys.path
+    if added:
+        sys.path.insert(0, path)
+    try:
+        yield
+    finally:
+        if added and path in sys.path:
+            sys.path.remove(path)
 
 
 @dataclass(frozen=True)
@@ -313,10 +325,7 @@ class RunUnitTestsTask:
             if not files:
                 return None
         top_dir = str(directory.resolve())
-        had_top_dir = top_dir in sys.path
-        if not recursive and not had_top_dir:
-            sys.path.insert(0, top_dir)
-        try:
+        with _sys_path_entry(top_dir):
             loader = unittest.loader.TestLoader()
             if recursive:
                 # Pass top_level_dir=top_dir so distinct test roots do not collide
@@ -338,9 +347,6 @@ class RunUnitTestsTask:
                 total=total,
                 shards=_build_shards(suite, self.executor),
             )
-        finally:
-            if not had_top_dir and top_dir in sys.path:
-                sys.path.remove(top_dir)
 
     def _discover_groups(self) -> list[_TestGroup]:
         """Discover 'base' root tests and each non-empty subdirectory group."""
@@ -364,6 +370,16 @@ class RunUnitTestsTask:
         return groups
 
     def run(self) -> TestSuiteSummary:
+        resolved_tests = self.tests_dir.resolve()
+        with ExitStack() as stack:
+            if (
+                resolved_tests.name == "tests"
+                and (resolved_tests / "support").is_dir()
+            ):
+                stack.enter_context(_sys_path_entry(str(resolved_tests.parent)))
+            return self._run()
+
+    def _run(self) -> TestSuiteSummary:
         groups = self._discover_groups()
         if not groups:
             with self.progress.task(

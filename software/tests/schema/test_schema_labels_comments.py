@@ -7,7 +7,7 @@ import unittest
 
 import rdflib
 
-from schemaorg.testing import SchemaGraphTestCase
+from tests.support.fixtures import SchemaGraphTestCase
 from schemaorg import constants
 
 log = logging.getLogger(__name__)

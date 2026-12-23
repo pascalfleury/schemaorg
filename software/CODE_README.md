@@ -8,6 +8,8 @@ We recommend following the [Google Python Style Guide](https://google.github.io/
 
 * Use [PEP-484](https://peps.python.org/pep-0484/) style type annotations and check them with `mypy` (installed via `pip install -e "software[dev]"`):
   `MYPYPATH=software mypy --explicit-package-bases software/schemaorg software/scripts software/gcloud`
+* Run a single test file directly from the repository root with:
+  `PYTHONPATH=software python3 -m unittest software/tests/infra/test_build_cli.py`
 * Use context managers for file operations and locking.
 * Keep the code as platform agnostic as possible, use the relevant Python functionalities for system, terminal interactions.
 * Use the `logging` package for diagnostics in library modules (use Rich `Console` or `print` for interactive CLI output).
