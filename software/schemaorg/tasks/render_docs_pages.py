@@ -172,7 +172,7 @@ class RenderDocsPagesTask:
             }
             return renderer.render("docs/FullRelease.j2", extra_vars)
         if page == "TermFind":
-            return "".join(format_term_lines(cat, include_tags=True))
+            return "".join(format_term_lines(cat.vocab, include_tags=True))
 
         title, filt = home_pages[page]
         sectionterms: dict[str, dict[TermKind, list[TermView]]] = {}

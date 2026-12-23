@@ -6,9 +6,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from schemaorg.model import TermKind
+from schemaorg.model import TermKind, Vocabulary
 from schemaorg.progress import ProgressReporter
-from schemaorg.term_view import TermViewCatalog
 
 _TERM_TAGS: dict[TermKind, str] = {
     TermKind.PROPERTY: " p",
@@ -20,10 +19,11 @@ _TERM_TAGS: dict[TermKind, str] = {
 
 
 def format_term_lines(
-    catalog: TermViewCatalog, include_tags: bool
+    vocab: Vocabulary, include_tags: bool
 ) -> Iterator[str]:
-    for term in catalog.all_views():
-        suffix = _TERM_TAGS.get(term.termType, "") if include_tags else ""
+    for uri in sorted(vocab.terms, key=str):
+        term = vocab.terms[uri]
+        suffix = _TERM_TAGS.get(vocab.kinds[uri], "") if include_tags else ""
         yield f"{term.id}{suffix}\n"
 
 
@@ -31,13 +31,13 @@ def format_term_lines(
 class ExportTermListTask:
     """Writes a sorted list of schema.org term IDs (optionally tagged by kind)."""
 
-    catalog: TermViewCatalog
+    vocab: Vocabulary
     include_tags: bool
     output_path: Path
     progress: ProgressReporter
 
     def run(self) -> Path:
-        lines = list(format_term_lines(self.catalog, self.include_tags))
+        lines = list(format_term_lines(self.vocab, self.include_tags))
         with self.progress.task(
             f"Writing term list ({self.output_path.name})",
             total=len(lines),
