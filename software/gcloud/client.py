@@ -97,6 +97,8 @@ def preflight(
     target: AppEngineTarget,
     gcloud_dir: Path,
     run_cmd: CmdRunner = subprocess.run,
+    *,
+    project_flag: str = "--project",
 ) -> PreflightResult:
     """Verify local GCloud config, active CLI auth, and App Engine access for target."""
     if not (gcloud_dir / target.yaml_file).is_file():
@@ -177,7 +179,7 @@ def preflight(
         elif not target.is_production:
             hint = (
                 f"Check access to {target.project} for {account}, "
-                "or pass --staging-project <project>."
+                f"or pass {project_flag} <project>."
             )
         else:
             hint = (

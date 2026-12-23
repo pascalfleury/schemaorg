@@ -57,11 +57,20 @@ def _read_built_site_version(site_dir: Path) -> str | None:
     return str(ver).strip() or None if ver is not None else None
 
 
+def _built_version_matches(built_version: str, ae_version: str) -> bool:
+    try:
+        return appengine_version_id(built_version) == ae_version
+    except ValueError:
+        return False
+
+
 def preflight_interactive(
     target: AppEngineTarget,
     gcloud_dir: Path,
     console: Console,
     run_cmd: CmdRunner = subprocess.run,
+    *,
+    project_flag: str = "--project",
 ) -> bool:
     """Run GCloud preflight, offering retry/continue/abort if it fails."""
     while True:
@@ -69,6 +78,7 @@ def preflight_interactive(
             target,
             gcloud_dir=gcloud_dir,
             run_cmd=run_cmd,
+            project_flag=project_flag,
         )
         if result.ok:
             resolved = resolve_target_hostname(target, run_cmd)
@@ -206,9 +216,8 @@ def deploy_interactive(
             soft_wrap=True,
         )
         return DeployOutcome(returncode=1, is_production=True)
-    if (
-        built_version is not None
-        and "".join(built_version.split()).replace(".", "-").lower() != ae_version
+    if built_version is not None and not _built_version_matches(
+        built_version, ae_version
     ):
         console.print(
             f"[yellow]Warning: {escape(str(site_dir))} was built for version "

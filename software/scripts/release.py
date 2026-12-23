@@ -540,6 +540,7 @@ def _run_preflight(
         gcloud_dir=process.input_layout.dir(Domain.GCLOUD),
         console=console,
         run_cmd=run_cmd,
+        project_flag="--staging-project",
     ):
         console.print("[yellow]Aborted during preflight.[/yellow]")
         return 1

@@ -390,6 +390,17 @@ class TestGcloudDeploy(unittest.TestCase):
             retry_command(TARGETS["prod"], "30.2"),
             "gcloud_deploy --prod --version 30.2",
         )
+        self.assertEqual(
+            retry_command(
+                AppEngineTarget(
+                    project="my-staging",
+                    yaml_file="custom.yaml",
+                    url="https://my-staging.uc.r.appspot.com",
+                ),
+                "30.2",
+            ),
+            "gcloud_deploy --project my-staging --yaml custom.yaml --version 30.2",
+        )
 
     def test_preflight_checks_config_auth_and_app_engine_access(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -478,7 +489,16 @@ class TestGcloudDeploy(unittest.TestCase):
                 TARGETS["staging"], gcloud_dir, run_cmd=staging_perm_denied
             )
             self.assertFalse(res_perm.ok)
-            self.assertIn("--staging-project", res_perm.hint or "")
+            self.assertIn("--project", res_perm.hint or "")
+            self.assertNotIn("--staging-project", res_perm.hint or "")
+
+            res_perm_release = preflight(
+                TARGETS["staging"],
+                gcloud_dir,
+                run_cmd=staging_perm_denied,
+                project_flag="--staging-project",
+            )
+            self.assertIn("--staging-project", res_perm_release.hint or "")
 
             # Happy path checks active account + lightweight App Engine probe.
             seen_cmds: list[list[str]] = []

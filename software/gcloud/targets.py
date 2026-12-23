@@ -126,7 +126,18 @@ def migrate_command(target: AppEngineTarget, ae_version: str) -> str:
 
 def retry_command(target: AppEngineTarget, version: str) -> str:
     """Return a standalone gcloud_deploy CLI command to retry uploading version."""
-    ver = shlex.quote(version)
+    parts = ["gcloud_deploy"]
     if target.is_production:
-        return f"gcloud_deploy --prod --version {ver}"
-    return f"gcloud_deploy --project {shlex.quote(target.project)} --version {ver}"
+        parts.append("--prod")
+        default_yaml = TARGETS["prod"].yaml_file
+    else:
+        parts.extend(["--project", shlex.quote(target.project)])
+        default_yaml = (
+            TARGETS["staging"].yaml_file
+            if target.project == TARGETS["staging"].project
+            else "other.yaml"
+        )
+    if target.yaml_file != default_yaml:
+        parts.extend(["--yaml", shlex.quote(target.yaml_file)])
+    parts.extend(["--version", shlex.quote(version)])
+    return " ".join(parts)
