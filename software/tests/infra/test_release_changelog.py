@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -19,7 +22,11 @@ from schemaorg.release.changelog import (
     render_default_row,
 )
 from schemaorg.release.git_repo import GitRepo
-from schemaorg.tasks.compare_vocabulary import TermDiff, VocabularyDiffReport
+from schemaorg.tasks.compare_vocabulary import (
+    CompareVocabularyTask,
+    TermDiff,
+    VocabularyDiffReport,
+)
 
 
 class TestReleaseChangelog(unittest.TestCase):
@@ -263,8 +270,16 @@ class TestReleaseChangelog(unittest.TestCase):
             repo.run(["commit", "-m", "Add Widget (#5001)"])
 
             layout = InputLayout(root)
+            diff_fn = lambda prev, cur: CompareVocabularyTask(
+                input_layout=layout,
+                previous_spec=prev,
+                current_spec=cur,
+                exclude_layers=(),
+                include_layers=(),
+                progress=NullProgressReporter(),
+            ).run()
             data, note = prepare_changelog(
-                repo, layout, "30.2", "2026-11-20", NullProgressReporter()
+                repo, layout, "30.2", "2026-11-20", vocab_diff_fn=diff_fn
             )
             self.assertIsNone(note)
             self.assertEqual(len(data.changes.schema_commits), 1)
@@ -272,13 +287,76 @@ class TestReleaseChangelog(unittest.TestCase):
             assert data.vocab_diff is not None
             self.assertIn("https://schema.org/Widget", data.vocab_diff.added)
 
+            # vocab_diff_fn=None skips diff cleanly without error.
+            data_none, note_none = prepare_changelog(
+                repo, layout, "30.2", "2026-11-20"
+            )
+            self.assertIsNone(data_none.vocab_diff)
+            self.assertIsNone(note_none)
+
             # Missing previous release TTL yields vocab_diff=None with a skipped note.
             (root / "data/releases/30.1/schemaorg-all-https.ttl").unlink()
             data2, note2 = prepare_changelog(
-                repo, layout, "30.2", "2026-11-20", NullProgressReporter()
+                repo, layout, "30.2", "2026-11-20", vocab_diff_fn=diff_fn
             )
             self.assertIsNone(data2.vocab_diff)
             self.assertIsNotNone(note2)
+
+            # Relative exc.filename inside previous release dir is also skipped cleanly.
+            saved_cwd = Path.cwd()
+            os.chdir(root)
+            try:
+                def _rel_prev_missing(_prev: str, _cur: str) -> VocabularyDiffReport:
+                    raise FileNotFoundError(
+                        2, "No such file", "data/releases/30.1/schemaorg-all-https.ttl"
+                    )
+
+                data_rel, note_rel = prepare_changelog(
+                    repo, layout, "30.2", "2026-11-20", vocab_diff_fn=_rel_prev_missing
+                )
+                self.assertIsNone(data_rel.vocab_diff)
+                self.assertIsNotNone(note_rel)
+            finally:
+                os.chdir(saved_cwd)
+
+            # Unrelated FileNotFoundError (outside previous release dir) or sibling
+            # prefix collision (30.10 vs 30.1) propagates instead of being swallowed.
+            for exc in (
+                FileNotFoundError(2, "No such file", str(root / "data/schema.ttl")),
+                FileNotFoundError(
+                    2,
+                    "No such file",
+                    str(root / "data/releases/30.10/schemaorg-all-https.ttl"),
+                ),
+                FileNotFoundError(
+                    f"Release 30.10 has no vocabulary RDF file in {root.resolve() / 'data/releases/30.10'}"
+                ),
+            ):
+                with self.subTest(exc=exc):
+                    def _bad_diff(
+                        _prev: str, _cur: str, err: FileNotFoundError = exc
+                    ) -> VocabularyDiffReport:
+                        raise err
+
+                    with self.assertRaises(FileNotFoundError):
+                        prepare_changelog(
+                            repo, layout, "30.2", "2026-11-20", vocab_diff_fn=_bad_diff
+                        )
+
+    def test_release_package_does_not_import_tasks_or_rdflib(self) -> None:
+        probe = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys, schemaorg.release.changelog, schemaorg.release.process; "
+                "assert 'schemaorg.tasks' not in sys.modules, 'tasks imported'; "
+                "assert 'rdflib' not in sys.modules, 'rdflib imported'",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(probe.returncode, 0, probe.stderr)
 
 
 if __name__ == "__main__":

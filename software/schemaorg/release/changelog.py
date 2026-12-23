@@ -2,22 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 import re
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import jinja2
 
 from schemaorg import constants
 from schemaorg.layout import Domain, InputLayout, Releases
-from schemaorg.progress import ProgressReporter
 from schemaorg.release.git_repo import GitRepo
-from schemaorg.tasks.compare_vocabulary import (
-    CompareVocabularyTask,
-    VocabularyDiffReport,
-)
+
+if TYPE_CHECKING:
+    from schemaorg.tasks.compare_vocabulary import VocabularyDiffReport
 
 _PR_RE: re.Pattern[str] = re.compile(r"\s*\(#(\d+)\)\s*$")
 _DATA_PREFIX: str = f"{Domain.DATA}/"
@@ -58,6 +56,9 @@ class ReleaseChanges:
     schema_commits: tuple[CommitChange, ...]
     infra_commits: tuple[CommitChange, ...]
     other_commits: tuple[CommitChange, ...] = ()
+
+
+VocabDiffFn = Callable[[str, str], "VocabularyDiffReport"]
 
 
 @dataclass(frozen=True)
@@ -144,32 +145,40 @@ def collect_changes(repo: GitRepo, baseline_sha: str) -> ReleaseChanges:
     )
 
 
+def _is_missing_release_error(
+    exc: FileNotFoundError, release_dir: Path
+) -> bool:
+    if exc.filename is not None:
+        return Path(exc.filename).resolve().is_relative_to(release_dir)
+    pattern = rf"{re.escape(str(release_dir))}(?=$|[/\\:\s'\",)])"
+    return bool(re.search(pattern, str(exc)))
+
+
 def prepare_changelog(
     repo: GitRepo,
     input_layout: InputLayout,
     new_version: str,
     release_date: str,
-    progress: ProgressReporter,
+    *,
+    vocab_diff_fn: VocabDiffFn | None = None,
 ) -> tuple[ChangelogData, str | None]:
-    """Collect commits and vocabulary diff since the previous published release."""
+    """Collect commits and optional vocabulary diff since the previous release."""
     releases = Releases(input_layout)
     previous = releases.current().number()
     changes = collect_changes(repo, find_baseline(repo, previous))
-    # Prefer checked-in 'next' release graph so external URI stubs match previous release.
-    current_spec = "next" if releases.file().is_file() else "source"
     vocab_diff: VocabularyDiffReport | None = None
     skipped_note: str | None = None
-    try:
-        vocab_diff = CompareVocabularyTask(
-            input_layout=input_layout,
-            previous_spec=previous,
-            current_spec=current_spec,
-            exclude_layers=(),
-            include_layers=(),
-            progress=progress,
-        ).run()
-    except FileNotFoundError as exc:
-        skipped_note = str(exc)
+    if vocab_diff_fn is not None:
+        # Prefer checked-in 'next' release graph so external URI stubs match previous release.
+        current_spec = "next" if releases.file().is_file() else "source"
+        prev_dir = releases.dir(previous, must_exist=False).resolve()
+        try:
+            vocab_diff = vocab_diff_fn(previous, current_spec)
+        except FileNotFoundError as exc:
+            if _is_missing_release_error(exc, prev_dir):
+                skipped_note = str(exc)
+            else:
+                raise
 
     data = ChangelogData(
         previous_version=previous,

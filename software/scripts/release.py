@@ -62,6 +62,7 @@ from schemaorg.release.metadata import (
 )
 from schemaorg.release.process import ReleaseProcess
 from schemaorg.rich_ext import configure_rich_logging
+from schemaorg.tasks.compare_vocabulary import CompareVocabularyTask
 from schemaorg.version import VersionItem
 from schemaorg.build import BuildOptions, run_build
 
@@ -661,7 +662,18 @@ def _run_release_body(
 
     try:
         changelog_data, skipped_note = prepare_changelog(
-            repo, process.input_layout, new_version, release_date, progress
+            repo,
+            process.input_layout,
+            new_version,
+            release_date,
+            vocab_diff_fn=lambda prev, cur: CompareVocabularyTask(
+                input_layout=process.input_layout,
+                previous_spec=prev,
+                current_spec=cur,
+                exclude_layers=(),
+                include_layers=(),
+                progress=progress,
+            ).run(),
         )
     except RuntimeError as exc:
         out.print(f"[bold red]Aborting: {escape(str(exc))}.[/bold red]", soft_wrap=True)

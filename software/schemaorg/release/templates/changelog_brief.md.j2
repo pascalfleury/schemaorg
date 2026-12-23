@@ -47,7 +47,7 @@
 ```
 {% if data.vocab_diff %}
 
-## Vocabulary Term Diff (`CompareVocabularyTask`)
+## Vocabulary Term Diff
 - Terms: {{ data.vocab_diff.previous_count }} -> {{ data.vocab_diff.current_count }} (+{{ data.vocab_diff.added | length }} added, -{{ data.vocab_diff.dropped | length }} dropped, {{ data.vocab_diff.changed | length }} changed)
 {% if data.vocab_diff.added %}
 - Added terms: {{ data.vocab_diff.added | join(", ") }}
