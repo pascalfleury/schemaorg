@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import tempfile
 from typing import Any
 
 from gcloud.targets import (
@@ -201,12 +202,79 @@ def preflight(
 
 
 def _link_or_copy(src: str, dst: str) -> str:
-    """Hardlink src to dst when on the same filesystem, falling back to copy2."""
+    """Hardlink src (resolving symlinks) to dst, falling back to copy2."""
+    target = os.path.realpath(src) if os.path.islink(src) else src
     try:
-        os.link(src, dst)
+        os.link(target, dst)
         return dst
     except OSError:
         return shutil.copy2(src, dst)
+
+
+def _stage_tree(
+    src: Path,
+    dst: Path,
+    _ancestors: frozenset[tuple[int, int]] = frozenset(),
+) -> None:
+    """Hardlink-or-copy directory tree src into dst with writable directories."""
+    st = os.stat(src)
+    key = (st.st_dev, st.st_ino)
+    if key in _ancestors:
+        raise ValueError(f"Symlink cycle detected at {src}")
+    ancestors = _ancestors | {key}
+    dst.mkdir(parents=True, exist_ok=True)
+    for entry in sorted(src.iterdir()):
+        target = dst / entry.name
+        if entry.is_dir():
+            _stage_tree(entry, target, ancestors)
+        else:
+            _link_or_copy(str(entry), str(target))
+
+
+def _stage_deploy_tree(
+    site_dir: Path,
+    yaml_files: Sequence[Path],
+    releases_src_dir: Path,
+    stage_dir: Path,
+) -> None:
+    """Hardlink-or-copy site files, rendered YAMLs, and releases into stage_dir."""
+    skip_names = {
+        Domain.GCLOUD_SITE.value,
+        Domain.RELEASE.value,
+        ".gitkeep",
+        *(p.name for p in yaml_files),
+    }
+    for entry in sorted(site_dir.iterdir()):
+        if entry.name in skip_names:
+            continue
+        dest = stage_dir / entry.name
+        if entry.is_dir():
+            _stage_tree(entry, dest)
+        else:
+            _link_or_copy(str(entry), str(dest))
+    for yaml_file in yaml_files:
+        shutil.copy2(yaml_file, stage_dir / yaml_file.name)
+    _stage_tree(releases_src_dir, stage_dir / Domain.RELEASE)
+
+
+def _staging_temp_dir(
+    site_dir: Path, releases_src_dir: Path
+) -> tempfile.TemporaryDirectory[str]:
+    """Create a staging TemporaryDirectory, preferring the releases filesystem."""
+    rel_dev = os.stat(releases_src_dir).st_dev
+    if os.stat(tempfile.gettempdir()).st_dev == rel_dev:
+        return tempfile.TemporaryDirectory(prefix="sdo-gcloud-stage-")
+    parent = (
+        site_dir.parent
+        if os.stat(site_dir.parent).st_dev == rel_dev
+        else releases_src_dir.parent
+    )
+    try:
+        return tempfile.TemporaryDirectory(
+            prefix=".sdo-gcloud-stage-", dir=parent
+        )
+    except OSError:
+        return tempfile.TemporaryDirectory(prefix="sdo-gcloud-stage-")
 
 
 def deploy(
@@ -218,11 +286,14 @@ def deploy(
     confirm_overwrite: Callable[[str], bool],
     run_cmd: CmdRunner = subprocess.run,
 ) -> bool:
-    """Stage YAML + releases into site_dir, deploy via gcloud, and always clean up.
+    """Stage site + YAML + releases in an isolated temp dir, deploy, and clean up.
 
-    releases_src_dir is the parent releases/ directory (e.g. data/releases).
-    Returns True if deployed, False if aborted at the live-overwrite confirmation.
+    site_dir is never mutated. releases_src_dir is the parent releases/ directory
+    (e.g. data/releases). Returns True if deployed, False if aborted at the
+    live-overwrite confirmation.
     """
+    if not site_dir.is_dir():
+        raise FileNotFoundError(f"Site directory not found at {site_dir}")
     site = OutputLayout(site_dir)
     gcloud_dir = site.dir(Domain.GCLOUD)
     if not (gcloud_dir / target.yaml_file).is_file():
@@ -233,27 +304,13 @@ def deploy(
         raise FileNotFoundError(
             f"Releases directory not found at {releases_src_dir}"
         )
-    staged_releases = site.dir(Domain.RELEASE)
-    src_releases = releases_src_dir.resolve()
-    dst_releases = staged_releases.resolve()
-    same_releases = src_releases == dst_releases
-    if not same_releases:
-        if src_releases.is_relative_to(
-            dst_releases
-        ) or dst_releases.is_relative_to(src_releases):
-            raise ValueError(
-                f"releases_src_dir ({src_releases}) must not overlap {dst_releases}"
-            )
-        if staged_releases.exists() or staged_releases.is_symlink():
-            raise FileExistsError(
-                f"Refusing to overwrite pre-existing {staged_releases}"
-            )
+    resolved_releases = releases_src_dir.resolve()
+    if site.output_dir.is_relative_to(resolved_releases):
+        raise ValueError(
+            f"releases_src_dir ({resolved_releases}) must not contain "
+            f"site_dir ({site.output_dir})"
+        )
     yaml_files = sorted(gcloud_dir.glob("*.yaml"))
-    for yaml_file in yaml_files:
-        dest = site.output_dir / yaml_file.name
-        if dest.exists() or dest.is_symlink():
-            raise FileExistsError(f"Refusing to overwrite pre-existing {dest}")
-
     ae_version = appengine_version_id(version)
 
     def _gcloud(*args: str, **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -285,44 +342,32 @@ def deploy(
     ):
         return False
 
-    staged_yamls: list[Path] = []
-    releases_staged = False
-    try:
-        for yaml_file in yaml_files:
-            dest = site.output_dir / yaml_file.name
-            shutil.copy2(yaml_file, dest)
-            staged_yamls.append(dest)
-        if not same_releases:
-            releases_staged = True
-            shutil.copytree(
-                releases_src_dir, staged_releases, copy_function=_link_or_copy
-            )
-
+    with _staging_temp_dir(site.output_dir, resolved_releases) as tmp:
+        stage_dir = Path(tmp)
+        _stage_deploy_tree(
+            site.output_dir, yaml_files, resolved_releases, stage_dir
+        )
         _gcloud(
             "app",
             "deploy",
             "--no-promote",
             f"--version={ae_version}",
             target.yaml_file,
-            cwd=str(site.output_dir),
+            cwd=str(stage_dir),
             check=True,
         )
-        if migrate:
-            try:
-                _gcloud(
-                    "app",
-                    "services",
-                    "set-traffic",
-                    target.service,
-                    f"--splits={ae_version}=1",
-                    check=True,
-                )
-            except (OSError, subprocess.CalledProcessError) as exc:
-                raise TrafficMigrationError(str(exc)) from exc
-    finally:
-        for dest in staged_yamls:
-            dest.unlink(missing_ok=True)
-        if releases_staged and staged_releases.exists():
-            shutil.rmtree(staged_releases)
+
+    if migrate:
+        try:
+            _gcloud(
+                "app",
+                "services",
+                "set-traffic",
+                target.service,
+                f"--splits={ae_version}=1",
+                check=True,
+            )
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise TrafficMigrationError(str(exc)) from exc
 
     return True

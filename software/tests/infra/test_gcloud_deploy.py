@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import os
 from pathlib import Path
@@ -54,6 +55,8 @@ class TestGcloudDeploy(unittest.TestCase):
         root = Path(temp_dir.name)
         site_dir = root / "site"
         (site_dir / "gcloud").mkdir(parents=True)
+        (site_dir / "docs").mkdir(parents=True)
+        (site_dir / "docs/home.html").write_text("<h1>Home</h1>", encoding="utf-8")
         if with_yaml:
             (site_dir / "gcloud/schemaorg.yaml").write_text(
                 "service: default\n", encoding="utf-8"
@@ -78,10 +81,13 @@ class TestGcloudDeploy(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     appengine_version_id(bad)
 
-    def test_deploy_stages_runs_and_cleans_up_even_on_error(self) -> None:
+    def test_deploy_stages_in_isolated_temp_dir_and_cleans_up_even_on_error(
+        self,
+    ) -> None:
         site_dir, releases_src = self._make_site()
         calls: list[list[str]] = []
         call_kwargs: list[dict[str, Any]] = []
+        seen_stage_dirs: list[Path] = []
 
         def ok_runner(
             cmd: list[str], **kwargs: Any
@@ -89,10 +95,21 @@ class TestGcloudDeploy(unittest.TestCase):
             calls.append(cmd)
             call_kwargs.append(kwargs)
             if "deploy" in cmd:
-                self.assertTrue((site_dir / "schemaorg.yaml").is_file())
+                stage_dir = Path(kwargs["cwd"])
+                seen_stage_dirs.append(stage_dir)
+                self.assertNotEqual(stage_dir.resolve(), site_dir.resolve())
+                self.assertTrue((stage_dir / "schemaorg.yaml").is_file())
+                self.assertTrue((stage_dir / "docs/home.html").is_file())
                 self.assertTrue(
-                    (site_dir / "releases/30.2/schemaorg.owl").is_file()
+                    (stage_dir / "releases/30.2/schemaorg.owl").is_file()
                 )
+                self.assertFalse((stage_dir / "gcloud").exists())
+                # site_dir itself is never mutated even mid-deploy.
+                self.assertFalse((site_dir / "schemaorg.yaml").exists())
+                self.assertFalse((site_dir / "releases").exists())
+            elif "set-traffic" in cmd:
+                # Staging directory is already cleaned up before traffic migration.
+                self.assertFalse(seen_stage_dirs[-1].exists())
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
         deployed = deploy(
@@ -114,6 +131,8 @@ class TestGcloudDeploy(unittest.TestCase):
         for kw in call_kwargs:
             self.assertEqual(kw["stdin"], subprocess.DEVNULL)
             self.assertEqual(kw["encoding"], "utf-8")
+        self.assertEqual(len(seen_stage_dirs), 1)
+        self.assertFalse(seen_stage_dirs[0].exists())
         self.assertFalse((site_dir / "schemaorg.yaml").exists())
         self.assertFalse((site_dir / "releases").exists())
         self.assertEqual(
@@ -135,11 +154,13 @@ class TestGcloudDeploy(unittest.TestCase):
             )
         )
         self.assertEqual(len(calls), 2)
+        self.assertFalse(seen_stage_dirs[-1].exists())
 
         def failing_runner(
             cmd: list[str], **kwargs: Any
         ) -> subprocess.CompletedProcess[str]:
             if "deploy" in cmd:
+                seen_stage_dirs.append(Path(kwargs["cwd"]))
                 raise subprocess.CalledProcessError(1, cmd)
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
@@ -153,12 +174,15 @@ class TestGcloudDeploy(unittest.TestCase):
                 confirm_overwrite=lambda _msg: True,
                 run_cmd=failing_runner,
             )
+        self.assertFalse(seen_stage_dirs[-1].exists())
         self.assertFalse((site_dir / "schemaorg.yaml").exists())
         self.assertFalse((site_dir / "releases").exists())
 
         def failing_migrate_runner(
             cmd: list[str], **kwargs: Any
         ) -> subprocess.CompletedProcess[str]:
+            if "deploy" in cmd:
+                seen_stage_dirs.append(Path(kwargs["cwd"]))
             if "set-traffic" in cmd:
                 raise subprocess.CalledProcessError(1, cmd)
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
@@ -173,6 +197,7 @@ class TestGcloudDeploy(unittest.TestCase):
                 confirm_overwrite=lambda _msg: True,
                 run_cmd=failing_migrate_runner,
             )
+        self.assertFalse(seen_stage_dirs[-1].exists())
         self.assertFalse((site_dir / "schemaorg.yaml").exists())
         self.assertFalse((site_dir / "releases").exists())
 
@@ -183,8 +208,10 @@ class TestGcloudDeploy(unittest.TestCase):
             cmd: list[str], **kwargs: Any
         ) -> subprocess.CompletedProcess[str]:
             if "deploy" in cmd:
+                stage_dir = Path(kwargs["cwd"])
+                self.assertNotEqual(stage_dir.resolve(), site_dir.resolve())
                 self.assertTrue(
-                    (site_dir / "releases/30.2/schemaorg.owl").is_file()
+                    (stage_dir / "releases/30.2/schemaorg.owl").is_file()
                 )
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
@@ -265,9 +292,12 @@ class TestGcloudDeploy(unittest.TestCase):
             )
         self.assertIn("credentials expired", str(ctx.exception))
 
-    def test_deploy_rejects_overlapping_or_preexisting_releases(self) -> None:
-        site_dir, _ = self._make_site(same_releases=True)
-        for bad_src in (site_dir / "releases/30.2", site_dir):
+    def test_deploy_isolates_site_from_preexisting_files_and_rejects_site_inside_releases(
+        self,
+    ) -> None:
+        site_dir, releases_src = self._make_site()
+        # releases_src_dir containing or equal to site_dir is rejected.
+        for bad_src in (site_dir, site_dir.parent):
             with self.subTest(bad_src=bad_src):
                 with self.assertRaises(ValueError):
                     deploy(
@@ -278,42 +308,30 @@ class TestGcloudDeploy(unittest.TestCase):
                         migrate=False,
                         confirm_overwrite=lambda _msg: True,
                     )
-        self.assertTrue((site_dir / "releases/30.2/schemaorg.owl").is_file())
 
-        site_dir, releases_src = self._make_site()
-        existing = site_dir / "releases/keep.txt"
-        existing.parent.mkdir()
-        existing.write_text("keep", encoding="utf-8")
-        with self.assertRaises(FileExistsError):
-            deploy(
-                target=TARGETS["prod"],
-                site_dir=site_dir,
-                releases_src_dir=releases_src,
-                version="30.2",
-                migrate=False,
-                confirm_overwrite=lambda _msg: True,
-            )
-        self.assertTrue(existing.is_file())
-
-        site_dir, releases_src = self._make_site()
-        broken_link = site_dir / "releases"
-        broken_link.symlink_to(site_dir / "nonexistent")
-        with self.assertRaises(FileExistsError):
-            deploy(
-                target=TARGETS["prod"],
-                site_dir=site_dir,
-                releases_src_dir=releases_src,
-                version="30.2",
-                migrate=False,
-                confirm_overwrite=lambda _msg: True,
-            )
-        self.assertTrue(broken_link.is_symlink())
-
-        # Pre-existing root YAML file or symlink must not be overwritten or deleted.
-        site_dir, releases_src = self._make_site()
+        # Pre-existing site_dir/releases and leftover root YAML are never mutated or overwritten.
+        existing_rel = site_dir / "releases/keep.txt"
+        existing_rel.parent.mkdir()
+        existing_rel.write_text("keep", encoding="utf-8")
         existing_yaml = site_dir / "schemaorg.yaml"
         existing_yaml.write_text("custom: true\n", encoding="utf-8")
-        with self.assertRaises(FileExistsError):
+
+        def check_stage(
+            cmd: list[str], **kwargs: Any
+        ) -> subprocess.CompletedProcess[str]:
+            if "deploy" in cmd:
+                stage_dir = Path(kwargs["cwd"])
+                self.assertEqual(
+                    (stage_dir / "schemaorg.yaml").read_text(encoding="utf-8"),
+                    "service: default\n",
+                )
+                self.assertTrue(
+                    (stage_dir / "releases/30.2/schemaorg.owl").is_file()
+                )
+                self.assertFalse((stage_dir / "releases/keep.txt").exists())
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        self.assertTrue(
             deploy(
                 target=TARGETS["prod"],
                 site_dir=site_dir,
@@ -321,26 +339,12 @@ class TestGcloudDeploy(unittest.TestCase):
                 version="30.2",
                 migrate=False,
                 confirm_overwrite=lambda _msg: True,
+                run_cmd=check_stage,
             )
+        )
+        self.assertTrue(existing_rel.is_file())
         self.assertEqual(
             existing_yaml.read_text(encoding="utf-8"), "custom: true\n"
-        )
-        existing_yaml.unlink()
-        yaml_target = site_dir.parent / "keep.yaml"
-        yaml_target.write_text("precious: true\n", encoding="utf-8")
-        existing_yaml.symlink_to(yaml_target)
-        with self.assertRaises(FileExistsError):
-            deploy(
-                target=TARGETS["prod"],
-                site_dir=site_dir,
-                releases_src_dir=releases_src,
-                version="30.2",
-                migrate=False,
-                confirm_overwrite=lambda _msg: True,
-            )
-        self.assertTrue(existing_yaml.is_symlink())
-        self.assertEqual(
-            yaml_target.read_text(encoding="utf-8"), "precious: true\n"
         )
 
     def test_staging_target_is_production_and_describe_deploy(self) -> None:
@@ -759,16 +763,13 @@ class TestGcloudDeploy(unittest.TestCase):
         self.assertIn("[schemaorg-staging]", buf4.getvalue())
         self.assertIn("[/red]", buf4.getvalue())
 
-        # Pre-existing site_dir/releases returns 1 via FileExistsError.
-        existing = site_dir / "releases/keep.txt"
-        existing.parent.mkdir(parents=True)
-        existing.write_text("keep", encoding="utf-8")
+        # Invalid releases_src_dir containing site_dir returns 1 via ValueError.
         console5, buf5 = _make_console()
         with mock.patch("sys.stdin", io.StringIO("n\n")):
             outcome5 = deploy_interactive(
                 TARGETS["staging"],
                 site_dir,
-                releases_src,
+                site_dir,
                 "30.2",
                 console5,
                 ok_runner,
@@ -776,7 +777,6 @@ class TestGcloudDeploy(unittest.TestCase):
             )
         self.assertEqual(outcome5.returncode, 1)
         self.assertIn("Deploy failed:", buf5.getvalue())
-        self.assertTrue(existing.is_file())
 
         # set-traffic failure after upload reports deployed=True, live=False + retry command.
         site_dir6, releases_src6 = self._make_site()
@@ -850,8 +850,6 @@ class TestGcloudDeploy(unittest.TestCase):
         self.assertIn("https://my-eu-proj.ew.r.appspot.com", buf7.getvalue())
 
         # Auth failure mid-deploy prints auth hint and succeeds when user retries.
-        existing.unlink()
-        (site_dir / "releases").rmdir()
         deploy_attempts = 0
 
         def flaky_deploy(
@@ -1064,6 +1062,7 @@ class TestGcloudDeploy(unittest.TestCase):
                 f'printf "%s|%s\\n" "$PWD" "$*" >> "{log_file}"\n'
                 'if [ "$1" = "app" ] && [ "$2" = "deploy" ]; then\n'
                 '  test -f other.yaml\n'
+                '  test -f docs/home.html\n'
                 '  test -f releases/30.2/schemaorg.owl\n'
                 "fi\n",
                 encoding="utf-8",
@@ -1086,10 +1085,12 @@ class TestGcloudDeploy(unittest.TestCase):
             entries = log_file.read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(entries), 2)
             self.assertIn("app versions list --hide-no-traffic", entries[0])
-            self.assertTrue(entries[1].startswith(f"{site_dir}|"))
+            stage_pwd, deploy_args = entries[1].split("|", 1)
+            self.assertNotEqual(Path(stage_pwd).resolve(), site_dir.resolve())
+            self.assertFalse(Path(stage_pwd).exists())
             self.assertIn(
                 "app deploy --no-promote --version=30-2 other.yaml --quiet --project my-sandbox",
-                entries[1],
+                deploy_args,
             )
         self.assertFalse((site_dir / "other.yaml").exists())
         self.assertFalse((site_dir / "releases").exists())
@@ -1134,6 +1135,118 @@ class TestGcloudDeploy(unittest.TestCase):
             "https://evil.com/\nhttps://github.com/schemaorg/schemaorg.git",
         ):
             self.assertFalse(is_official_repo_url(bad_url), repr(bad_url))
+
+    def test_deploy_handles_readonly_dirs_symlinks_gitkeep_and_cross_device(
+        self,
+    ) -> None:
+        from gcloud import client as gcloud_client
+
+        # 1. Read-only (0o555) subdirs do not mutate source file modes on cleanup,
+        # top-level regular files are staged, .gitkeep is skipped, and relative
+        # symlinks resolve to real files in stage_dir.
+        site_dir, releases_src = self._make_site()
+        (site_dir / ".gitkeep").write_text("", encoding="utf-8")
+        (site_dir / "robots.txt").write_text("User-agent: *\n", encoding="utf-8")
+        external = site_dir.parent / "shared.txt"
+        external.write_text("shared-body", encoding="utf-8")
+        (site_dir / "linked.txt").symlink_to(Path("../shared.txt"))
+
+        ro_dir = releases_src / "30.2"
+        ro_file = ro_dir / "schemaorg.owl"
+        ro_file.chmod(0o444)
+        ro_dir.chmod(0o555)
+        self.addCleanup(lambda: ro_dir.chmod(0o755))
+        self.addCleanup(lambda: ro_file.chmod(0o644))
+
+        def verify_stage(
+            cmd: list[str], **kwargs: Any
+        ) -> subprocess.CompletedProcess[str]:
+            if "deploy" in cmd:
+                stage_dir = Path(kwargs["cwd"])
+                self.assertFalse((stage_dir / ".gitkeep").exists())
+                self.assertTrue((stage_dir / "robots.txt").is_file())
+                staged_link = stage_dir / "linked.txt"
+                self.assertTrue(staged_link.is_file())
+                self.assertFalse(staged_link.is_symlink())
+                self.assertEqual(
+                    staged_link.read_text(encoding="utf-8"), "shared-body"
+                )
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        self.assertTrue(
+            deploy(
+                target=TARGETS["prod"],
+                site_dir=site_dir,
+                releases_src_dir=releases_src,
+                version="30.2",
+                migrate=False,
+                confirm_overwrite=lambda _msg: True,
+                run_cmd=verify_stage,
+            )
+        )
+        # Cleanup must not rewrite hardlinked source file permissions to 0o700.
+        self.assertEqual(stat.S_IMODE(ro_file.stat().st_mode), 0o444)
+
+        # 2. Broken symlink in site_dir fails loudly instead of staging a dangling link.
+        site_broken, rel_broken = self._make_site()
+        (site_broken / "dangling.html").symlink_to("does-not-exist.html")
+        with self.assertRaises(FileNotFoundError):
+            deploy(
+                target=TARGETS["prod"],
+                site_dir=site_broken,
+                releases_src_dir=rel_broken,
+                version="30.2",
+                migrate=False,
+                confirm_overwrite=lambda _msg: True,
+                run_cmd=lambda cmd, **_kw: subprocess.CompletedProcess(
+                    cmd, 0, stdout="", stderr=""
+                ),
+            )
+
+        # 3. Cross-device /tmp selects same-device parent; EXDEV in os.link falls back to copy2.
+        site_xdev, rel_xdev = self._make_site()
+        real_stat = os.stat
+        tmp_root = os.path.realpath(tempfile.gettempdir())
+
+        def fake_stat(path: Any, *args: Any, **kwargs: Any) -> Any:
+            res = real_stat(path, *args, **kwargs)
+            if os.path.realpath(os.fspath(path)) == tmp_root:
+                return mock.Mock(st_dev=res.st_dev + 999)
+            return res
+
+        seen_cwd: list[Path] = []
+
+        def record_cwd(
+            cmd: list[str], **kwargs: Any
+        ) -> subprocess.CompletedProcess[str]:
+            if "deploy" in cmd:
+                seen_cwd.append(Path(kwargs["cwd"]))
+                self.assertTrue(
+                    (Path(kwargs["cwd"]) / "releases/30.2/schemaorg.owl").is_file()
+                )
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with (
+            mock.patch.object(gcloud_client.os, "stat", side_effect=fake_stat),
+            mock.patch.object(
+                gcloud_client.os,
+                "link",
+                side_effect=OSError(errno.EXDEV, "Invalid cross-device link"),
+            ),
+        ):
+            self.assertTrue(
+                deploy(
+                    target=TARGETS["prod"],
+                    site_dir=site_xdev,
+                    releases_src_dir=rel_xdev,
+                    version="30.2",
+                    migrate=False,
+                    confirm_overwrite=lambda _msg: True,
+                    run_cmd=record_cwd,
+                )
+            )
+        self.assertEqual(seen_cwd[0].parent.resolve(), site_xdev.parent.resolve())
+        self.assertFalse(seen_cwd[0].exists())
 
     def test_gcloud_targets_and_client_avoid_rdflib_and_rich_imports(self) -> None:
         import sys
