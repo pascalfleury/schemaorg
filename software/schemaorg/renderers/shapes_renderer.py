@@ -14,9 +14,9 @@ from rdflib.compare import to_canonical_graph
 from rdflib.term import Node
 
 from schemaorg import constants
+from schemaorg.renderers.canonicalize import sort_dict
 from schemaorg.renderers.postprocess import graph_layers, protocol_swap
 from schemaorg.sdo_uri import SDO_HTTP as SCHEMA
-from util.sort_dict import sort_dict
 
 # Shapes target the http://schema.org/ namespace to match @vocab in JSON-LD context.
 BASE: Namespace = Namespace(f"{SCHEMA}validation#")

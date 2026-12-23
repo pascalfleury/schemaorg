@@ -45,7 +45,7 @@ reorg = "scripts.reorg:main"
 build_term_list = "scripts.buildtermlist:main"
 
 [tool.setuptools]
-packages = { find = { where = ["."], include = ["*"], exclude = ["site*", "tests*"] } }
+packages = { find = { where = ["."], include = ["schemaorg*", "scripts*", "gcloud*"] } }
 
 [tool.setuptools.package-data]
 "schemaorg.release" = ["templates/*.j2"]

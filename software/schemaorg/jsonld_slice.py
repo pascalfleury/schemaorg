@@ -10,9 +10,9 @@ import rdflib
 
 from schemaorg import constants
 from schemaorg.model import TermKind
+from schemaorg.renderers.canonicalize import sort_dict
 from schemaorg.sdo_uri import SDO, SdoUri
 from schemaorg.term_view import TermView
-from util.sort_dict import sort_dict
 
 
 def _add_prefix(token: str, out: set[str]) -> None:

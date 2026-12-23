@@ -10,7 +10,7 @@ import rdflib
 from rdflib.compare import to_canonical_graph
 from rdflib.namespace import NamespaceManager, XMLNS
 
-from util.sort_dict import sort_dict, sort_xml
+from schemaorg.renderers.canonicalize import sort_dict, sort_xml
 
 RDF_FORMATS: tuple[str, ...] = ("json-ld", "nquads", "nt", "rdf", "turtle")
 

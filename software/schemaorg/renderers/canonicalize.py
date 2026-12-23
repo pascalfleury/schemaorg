@@ -1,3 +1,5 @@
+"""Deterministic canonical sorting for JSON-LD structures and RDF/XML."""
+
 from __future__ import annotations
 
 import io

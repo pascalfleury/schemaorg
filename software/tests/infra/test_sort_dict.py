@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from xml.etree import ElementTree
 
-from util.sort_dict import sort_dict, sort_xml
+from schemaorg.renderers.canonicalize import sort_dict, sort_xml
 
 
 class TestSortDictAndXml(unittest.TestCase):

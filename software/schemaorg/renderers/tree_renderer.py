@@ -3,15 +3,37 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from rdflib.term import URIRef
 
 from schemaorg import markdown
 from schemaorg.model import Vocabulary
+from schemaorg.renderers.canonicalize import sort_dict
 from schemaorg.sdo_uri import SDO, SdoUri
-from util.sort_dict import sort_dict
-import util.textutils as textutils
+
+_HTML_TAG_RE: re.Pattern[str] = re.compile(r"<[^<]+?>")
+_SENTENCE_END_RE: re.Pattern[str] = re.compile(r"[.!?](\s|$)")
+
+
+def strip_html_tags(source: str) -> str:
+    """Strip all HTML tags from source."""
+    return _HTML_TAG_RE.sub("", source) if source else ""
+
+
+def shorten_on_sentence(source: str, length_hint: int = 250) -> str:
+    """Shorten source at a sentence boundary near length_hint."""
+    if not source:
+        return ""
+    source = source.strip()
+    if len(source) <= length_hint:
+        return source
+    for match in _SENTENCE_END_RE.finditer(source):
+        end_pos = match.start() + 1
+        if end_pos > length_hint:
+            return f"{source[:end_pos]}.."
+    return f"{source[:length_hint]}.."
 
 
 def _tree_node(
@@ -34,9 +56,7 @@ def _tree_node(
         "@type": "rdfs:Class",
         "@id": f"schema:{termdesc.id}",
         "name": termdesc.label or termdesc.id,
-        "description": textutils.ShortenOnSentence(
-            textutils.StripHtmlTags(rendered_comment)
-        ),
+        "description": shorten_on_sentence(strip_html_tags(rendered_comment)),
     })
 
     if termdesc.supers:

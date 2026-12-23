@@ -9,14 +9,42 @@ from pathlib import Path
 
 import rdflib
 from rdflib.compare import isomorphic
-from rdflib.namespace import RDF
+from rdflib.namespace import RDF, RDFS
+from rdflib.plugins.serializers.turtle import TurtleSerializer
+import rdflib.term
 
 from schemaorg.graph_loader import GraphLoader, validate_schema_namespaces
 from schemaorg.progress import ProgressReporter
-from schemaorg.publish.turtle import CustomTurtleSerializer
 from schemaorg.sdo_uri import SDO, SdoUri
 
 VALID_PARTS: tuple[str, ...] = ("pending", "attic", "meta", "GA")
+
+
+class CustomTurtleSerializer(TurtleSerializer):
+    """Turtle serialiser emitting classes, then properties, each sorted lexicographically."""
+
+    topClasses = [RDFS.Class, RDF.Property]
+
+    def orderSubjects(self) -> list[rdflib.term.Node]:
+        seen: set[rdflib.term.Node] = set()
+        subjects: list[rdflib.term.Node] = []
+
+        for class_uri in self.topClasses:
+            members = sorted(
+                self.store.subjects(RDF.type, class_uri)  # type: ignore[type-var]
+            )
+            subjects.extend(members)
+            for member in members:
+                self._topLevels[member] = True
+                seen.add(member)
+
+        recursable = sorted(
+            (isinstance(subject, rdflib.BNode), subject)
+            for subject in self._subjects
+            if subject not in seen
+        )
+        subjects.extend(subject for _, subject in recursable)
+        return subjects
 
 
 def _graphs_equal(a: rdflib.Graph, b: rdflib.Graph) -> bool:
