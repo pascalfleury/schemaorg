@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import logging
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -13,6 +14,7 @@ from unittest.mock import patch
 from schemaorg.executor import TaskExecutor
 from schemaorg.progress import LogProgressReporter, NullProgressReporter
 from schemaorg.tasks.run_unit_tests import (
+    RELEASE_DIR_ENV,
     RunUnitTestsTask,
     _CollectingTestResult,
     _build_shards,
@@ -436,6 +438,52 @@ class TestRunUnitTestsTask(unittest.TestCase):
         result.stopTest(case)
         self.assertEqual(root.handlers, [other_handler])
         self.assertEqual(root.level, logging.CRITICAL)
+
+    def test_release_dir_sets_and_restores_env_var(self) -> None:
+        env_dir = self.tests_dir / "env_probe"
+        env_dir.mkdir()
+        target_dir = self.tests_dir / "custom_release"
+        target_dir.mkdir()
+        parent_str = str(env_dir.resolve().parent)
+        self.assertNotIn(parent_str, sys.path)
+        self.addCleanup(sys.modules.pop, "test_env_probe", None)
+        (env_dir / "test_env_probe.py").write_text(
+            textwrap.dedent(f"""\
+                import os
+                import sys
+                import unittest
+                class EnvProbeTests(unittest.TestCase):
+                    def test_sees_release_dir(self) -> None:
+                        self.assertEqual(
+                            os.environ.get({RELEASE_DIR_ENV!r}),
+                            {str(target_dir.resolve())!r},
+                        )
+                        self.assertNotIn({parent_str!r}, sys.path)
+            """),
+            encoding="utf-8",
+        )
+
+        # Unset prior value: restored to unset after run(), and tests_dir.parent
+        # is NOT injected onto sys.path when tests_dir is not a tests/ + support/ tree.
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(RELEASE_DIR_ENV, None)
+            summary = RunUnitTestsTask(
+                tests_dir=env_dir,
+                progress=NullProgressReporter(),
+                release_dir=target_dir,
+            ).run()
+            self.assertTrue(summary.ok)
+            self.assertNotIn(RELEASE_DIR_ENV, os.environ)
+
+        # Pre-existing value: restored to original value after run().
+        with patch.dict(os.environ, {RELEASE_DIR_ENV: "/prior/release"}):
+            summary = RunUnitTestsTask(
+                tests_dir=env_dir,
+                progress=NullProgressReporter(),
+                release_dir=target_dir,
+            ).run()
+            self.assertTrue(summary.ok)
+            self.assertEqual(os.environ[RELEASE_DIR_ENV], "/prior/release")
 
 
 if __name__ == "__main__":

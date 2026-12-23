@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 
@@ -13,8 +15,9 @@ from rich.console import Console
 
 from schemaorg import build as build_pipeline, constants
 from schemaorg.executor import SEQUENTIAL
-from schemaorg.layout import InputLayout
+from schemaorg.layout import InputLayout, ReleaseFile
 from schemaorg.progress import NullProgressReporter, RichProgressReporter
+from schemaorg.tasks.run_unit_tests import RELEASE_DIR_ENV
 from tests.support.fixtures import (
     MINI_EXAMPLE as _MINI_EXAMPLE,
     MINI_TTL as _MINI_TTL,
@@ -468,7 +471,7 @@ class TestBuildCliExecution(unittest.TestCase):
             self.assertTrue((out_dir / "docs/home.html").is_file())
             self.assertFalse((root / "data/releases").exists())
 
-    def test_output_dir_guards_no_schema_fallback_and_tests_warning(self) -> None:
+    def test_output_dir_guards_and_no_schema_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "repo"
             default_site, tests_dir = _create_mini_repo(root)
@@ -503,7 +506,7 @@ class TestBuildCliExecution(unittest.TestCase):
                 )
             self.assertFalse((Path(tmp) / "missing_target").exists())
 
-            # Failing tests with -o leave prior site files intact (no pre-clean) and warn.
+            # Failing tests with -o leave prior site files intact (no pre-clean).
             fail_root = Path(tmp) / "fail_repo"
             fail_site, fail_tests = _create_mini_repo(fail_root, test_passes=False)
             out_dir = Path(tmp) / "fail_out"
@@ -523,7 +526,8 @@ class TestBuildCliExecution(unittest.TestCase):
                 )
             self.assertEqual(rc, 1)
             self.assertTrue(keep_site.is_file())
-            self.assertIn("ignoring -o/--version", "\n".join(logs.output))
+            self.assertIn("Unit tests failed", "\n".join(logs.output))
+            self.assertNotIn("ignoring -o/--version", "\n".join(logs.output))
 
             # Fresh -o with --no-schema falls back to checked-in data/releases/next/.
             build_cli.run_build(
@@ -663,6 +667,180 @@ class TestBuildCliExecution(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
             mock_exec.assert_called_once_with(3)
+
+    def test_stage2_tests_target_active_release_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            out_dir = Path(tmp) / "custom_out"
+            default_site, tests_dir = _create_mini_repo(root)
+            seen_file = Path(tmp) / "seen_release_dir.txt"
+            mod_name = f"test_target_rel_{abs(hash(root))}"
+            self.addCleanup(sys.modules.pop, mod_name, None)
+            (tests_dir / f"{mod_name}.py").write_text(
+                "import os, unittest\n"
+                "from pathlib import Path\n"
+                f"from schemaorg.tasks.run_unit_tests import RELEASE_DIR_ENV\n"
+                "class TargetRelTest(unittest.TestCase):\n"
+                "    def test_records_release_dir(self) -> None:\n"
+                f"        Path({str(seen_file)!r}).write_text(\n"
+                "            os.environ.get(RELEASE_DIR_ENV, ''), encoding='utf-8'\n"
+                "        )\n",
+                encoding="utf-8",
+            )
+
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop(RELEASE_DIR_ENV, None)
+                rc = build_cli.run_build(
+                    options=build_cli.parse_args([
+                        "-o",
+                        str(out_dir),
+                        "--version",
+                        "30.1",
+                        "--no-validate",
+                        "--no-site",
+                    ]),
+                    input_layout=InputLayout(root),
+                    default_site_dir=default_site,
+                    tests_dir=tests_dir,
+                    progress=NullProgressReporter(),
+                    cpu_executor=SEQUENTIAL,
+                )
+                self.assertEqual(rc, 0)
+                self.assertEqual(
+                    seen_file.read_text(encoding="utf-8"),
+                    str((out_dir / "releases" / "30.1").resolve()),
+                )
+                self.assertNotIn(RELEASE_DIR_ENV, os.environ)
+
+                # Tests-only with -o targeting an empty dir points at -o/releases/next/
+                # (no silent fallback to repository data/releases/next/).
+                empty_out = Path(tmp) / "empty_tests_out"
+                rc_empty = build_cli.run_build(
+                    options=build_cli.parse_args([
+                        "-o",
+                        str(empty_out),
+                        "--no-schema",
+                        "--no-validate",
+                        "--no-site",
+                    ]),
+                    input_layout=InputLayout(root),
+                    default_site_dir=default_site,
+                    tests_dir=tests_dir,
+                    progress=NullProgressReporter(),
+                    cpu_executor=SEQUENTIAL,
+                )
+                self.assertEqual(rc_empty, 0)
+                self.assertEqual(
+                    seen_file.read_text(encoding="utf-8"),
+                    str((empty_out / "releases" / "next").resolve()),
+                )
+
+    def test_schema_context_honors_release_dir_cache_invalidation_and_missing_fail(
+        self,
+    ) -> None:
+        from tests.schema import test_schema_context as tsc
+
+        shapes_http = textwrap.dedent("""\
+            @prefix sh:     <http://www.w3.org/ns/shacl#> .
+            @prefix schema: <http://schema.org/> .
+            @prefix xsd:    <http://www.w3.org/2001/XMLSchema#> .
+            @prefix ex:     <http://example.org/> .
+            ex:PersonShape a sh:NodeShape ;
+                sh:targetClass schema:Person ;
+                sh:property [ sh:path schema:name ; sh:datatype xsd:string ] .
+        """)
+        shapes_https = shapes_http.replace(
+            "<http://schema.org/>", "<https://schema.org/>"
+        )
+        ctx_http = json.dumps({"@context": {"@vocab": "http://schema.org/"}})
+        ctx_https = json.dumps({"@context": {"@vocab": "https://schema.org/"}})
+
+        def _run_case(cls: type[unittest.TestCase], name: str) -> unittest.TestResult:
+            res = unittest.TestResult()
+            cls(name).run(res)
+            return res
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dir_ok = Path(tmp) / "rel_ok"
+            dir_bad = Path(tmp) / "rel_bad"
+            dir_no_ctx = Path(tmp) / "rel_no_ctx"
+            missing = Path(tmp) / "rel_missing"
+            for d in (dir_ok, dir_bad, dir_no_ctx):
+                d.mkdir()
+            (dir_ok / ReleaseFile.CONTEXT).write_text(ctx_http, encoding="utf-8")
+            (dir_ok / ReleaseFile.SHACL_SHAPES).write_text(
+                shapes_http, encoding="utf-8"
+            )
+            (dir_ok / ReleaseFile.SHACL_SUBCLASSES).write_text(
+                "", encoding="utf-8"
+            )
+            (dir_bad / ReleaseFile.CONTEXT).write_text(
+                ctx_https, encoding="utf-8"
+            )
+            (dir_bad / ReleaseFile.SHACL_SHAPES).write_text(
+                shapes_https, encoding="utf-8"
+            )
+            (dir_no_ctx / ReleaseFile.SHACL_SHAPES).write_text(
+                shapes_http, encoding="utf-8"
+            )
+            (dir_no_ctx / ReleaseFile.SHACL_SUBCLASSES).write_text(
+                "", encoding="utf-8"
+            )
+
+            # 1. Valid target release passes.
+            with patch.dict(os.environ, {RELEASE_DIR_ENV: str(dir_ok)}):
+                res_ok = _run_case(
+                    tsc.ContextShapesNamespaceTests,
+                    "testShapesTargetTheSameNamespaceAsTheContext",
+                )
+                self.assertEqual((res_ok.failures, res_ok.errors, res_ok.skipped), ([], [], []))
+
+            # 2. Second target release in the same process reloads fresh context/shapes and fails.
+            with patch.dict(os.environ, {RELEASE_DIR_ENV: str(dir_bad)}):
+                res_bad = _run_case(
+                    tsc.ContextShapesNamespaceTests, "testContextVocabIsHttp"
+                )
+                self.assertEqual(len(res_bad.failures), 1)
+                self.assertEqual(res_bad.skipped, [])
+
+            # 3. In-place rewrite of shapes invalidates _load_turtle cache.
+            (dir_ok / ReleaseFile.SHACL_SHAPES).write_text(
+                shapes_https + "# updated\n", encoding="utf-8"
+            )
+            with patch.dict(os.environ, {RELEASE_DIR_ENV: str(dir_ok)}):
+                res_rewritten = _run_case(
+                    tsc.ContextShapesNamespaceTests,
+                    "testShapesTargetTheSameNamespaceAsTheContext",
+                )
+                self.assertEqual(len(res_rewritten.failures), 1)
+
+            # 4. Missing target release dir fails instead of silently skipping.
+            with patch.dict(os.environ, {RELEASE_DIR_ENV: str(missing)}):
+                res_missing = _run_case(
+                    tsc.ContextShapesNamespaceTests, "testContextVocabIsHttp"
+                )
+                self.assertEqual(len(res_missing.failures), 1)
+                self.assertEqual(res_missing.skipped, [])
+                suite = unittest.defaultTestLoader.loadTestsFromTestCase(
+                    tsc.ShaclGateLivenessTests
+                )
+                res_live_missing = unittest.TestResult()
+                suite.run(res_live_missing)
+                self.assertGreater(len(res_live_missing.failures), 0)
+                self.assertEqual(res_live_missing.skipped, [])
+
+            # 5. Shapes present without schemaorgcontext.jsonld fail (no live network fallback).
+            with patch.dict(os.environ, {RELEASE_DIR_ENV: str(dir_no_ctx)}):
+                suite = unittest.defaultTestLoader.loadTestsFromTestCase(
+                    tsc.ShaclGateLivenessTests
+                )
+                res_no_ctx = unittest.TestResult()
+                suite.run(res_no_ctx)
+                self.assertGreater(len(res_no_ctx.failures), 0)
+                self.assertEqual(res_no_ctx.skipped, [])
+                self.assertIn(
+                    "refusing to fetch live", res_no_ctx.failures[0][1]
+                )
 
 
 if __name__ == "__main__":

@@ -111,12 +111,14 @@ def _resolve_build_plan(
     has_staged_release = (
         Releases(unified_out, version_registry).dir(target).is_dir()
     )
-    validate_only = options.validate and not (options.schema or options.site)
+    checks_only = (options.validate or options.tests) and not (
+        options.schema or options.site
+    )
     # Read from -o/releases/<ver>/ if Stage 1 writes it, a prior -o run did, or
-    # validation-only explicitly targets -o; otherwise fall back to data/releases/.
+    # a checks-only run explicitly targets -o; otherwise fall back to data/releases/.
     releases_in: InputLayout | OutputLayout = (
         unified_out
-        if (options.schema or has_staged_release or validate_only)
+        if (options.schema or has_staged_release or checks_only)
         else input_layout
     )
     return BuildPlan(
@@ -179,15 +181,13 @@ def run_build(
 
         if options.tests:
             overall.step("tests")
-            if options.output_dir is not None or not plan.target.is_next():
-                log.warning(
-                    "Unit tests inspect repository data/releases/next/, ignoring "
-                    "-o/--version (Stage 3 validates the active target)."
-                )
             summary = RunUnitTestsTask(
                 tests_dir=tests_dir,
                 progress=progress,
                 executor=cpu_executor,
+                release_dir=Releases(plan.releases_in, version_registry).dir(
+                    plan.target
+                ),
             ).run()
             if not summary.ok:
                 failures = (

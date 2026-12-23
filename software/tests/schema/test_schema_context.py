@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import functools
 import json
+import os
 from pathlib import Path
 import textwrap
 from typing import Any
@@ -33,6 +34,7 @@ from rdflib.namespace import SH
 
 from schemaorg import constants
 from schemaorg.layout import InputLayout, ReleaseFile, Releases
+from schemaorg.tasks.run_unit_tests import RELEASE_DIR_ENV
 from schemaorg.tasks.validate_examples import (
     ExampleResult,
     ExampleValidator,
@@ -48,22 +50,36 @@ _TARGET_PREDS = (
 )
 
 
-def _releases() -> Releases:
-    return Releases(InputLayout(constants.PROJECT_ROOT))
+def _require_target_release() -> bool:
+    return bool(os.environ.get(RELEASE_DIR_ENV))
+
+
+def _release_dir() -> Path:
+    override = os.environ.get(RELEASE_DIR_ENV)
+    if override:
+        return Path(override)
+    return Releases(InputLayout(constants.PROJECT_ROOT)).dir()
 
 
 def _release_file(filename: ReleaseFile) -> Path:
-    return _releases().file(filename=filename)
+    return _release_dir() / filename
 
 
 @functools.cache
-def _load_turtle(filename: ReleaseFile) -> rdflib.Graph | None:
-    path = _release_file(filename)
-    if not path.is_file():
-        return None
+def _parse_turtle(path: Path, mtime_ns: int, size: int) -> rdflib.Graph:
+    del mtime_ns, size
     graph = rdflib.Graph(store="SimpleMemory")
     graph.parse(source=path, format="turtle")
     return graph
+
+
+def _load_turtle(filename: ReleaseFile) -> rdflib.Graph | None:
+    path = _release_file(filename).resolve()
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return _parse_turtle(path, st.st_mtime_ns, st.st_size)
 
 
 class _CanaryExample:
@@ -86,6 +102,8 @@ class ContextShapesNamespaceTests(unittest.TestCase):
     def _load_vocab(self) -> tuple[str | None, Path]:
         path = _release_file(ReleaseFile.CONTEXT)
         if not path.is_file():
+            if _require_target_release():
+                self.fail(f"{path} not found ({RELEASE_DIR_ENV}={_release_dir()})")
             self.skipTest(f"{path} not built")
         document = json.loads(path.read_text(encoding="utf-8"))
         self.assertIn("@context", document, f"{path} has no @context")
@@ -153,21 +171,46 @@ class ShaclGateLivenessTests(unittest.TestCase):
 
     result: ExampleResult | None
     shapes: rdflib.Graph
+    _setup_failure: str | None
 
     @classmethod
     def setUpClass(cls) -> None:
+        cls.result = None
+        cls._setup_failure = None
+        release_dir = _release_dir()
+        if _require_target_release() and not release_dir.is_dir():
+            cls._setup_failure = (
+                f"target release directory does not exist: {release_dir}"
+            )
+            return
+
         shapes = _load_turtle(ReleaseFile.SHACL_SHAPES)
         ontology = _load_turtle(ReleaseFile.SHACL_SUBCLASSES)
-
-        cls.result = None
         if shapes is None or ontology is None:
+            if (
+                _require_target_release()
+                and not _release_file(ReleaseFile.CONTEXT).is_file()
+            ):
+                cls._setup_failure = (
+                    f"{_release_file(ReleaseFile.CONTEXT)} not found "
+                    f"({RELEASE_DIR_ENV}={release_dir})"
+                )
+            return
+
+        ctx_file = _release_file(ReleaseFile.CONTEXT)
+        local_context = load_local_context(ctx_file)
+        if local_context is None:
+            cls._setup_failure = (
+                f"{ctx_file} missing or has no @context; refusing to fetch "
+                "live https://schema.org context"
+            )
             return
 
         cls.shapes = shapes
         engine = ExampleValidator(
             shacl_graph=shapes,
             ont_graph=ontology,
-            local_context=load_local_context(_releases()),
+            local_context=local_context,
         )
         cls.result = engine.validate(
             _CanaryExample("canary", cls.canary_payload())
@@ -190,6 +233,8 @@ class ShaclGateLivenessTests(unittest.TestCase):
             """)
 
     def setUp(self) -> None:
+        if self._setup_failure is not None:
+            self.fail(self._setup_failure)
         if self.result is None:
             self.skipTest("release shapes not built")
 
@@ -236,6 +281,10 @@ class BasicJSONLDTests(unittest.TestCase):
         try:
             cls.ctx = json.loads(context_file.read_text(encoding="utf-8"))
         except OSError as exc:
+            if _require_target_release():
+                raise AssertionError(
+                    f"{context_file} not found ({RELEASE_DIR_ENV}={_release_dir()})"
+                ) from exc
             raise unittest.SkipTest(
                 f"{context_file} not built - bypassing tests"
             ) from exc

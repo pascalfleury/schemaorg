@@ -11,6 +11,7 @@ import io
 import itertools
 import logging
 import math
+import os
 from pathlib import Path
 import sys
 from typing import Any
@@ -26,6 +27,7 @@ from schemaorg.progress import ProgressReporter, TaskProgress
 _SHARD_SIZE: int = 4
 _BASE_GROUP: str = "base"
 _TEST_PATTERN: str = "test*.py"
+RELEASE_DIR_ENV: str = "SCHEMAORG_TEST_RELEASE_DIR"
 
 
 @contextmanager
@@ -38,6 +40,19 @@ def _sys_path_entry(path: str) -> Iterator[None]:
     finally:
         if added and path in sys.path:
             sys.path.remove(path)
+
+
+@contextmanager
+def _env_var(name: str, value: str) -> Iterator[None]:
+    previous = os.environ.get(name)
+    os.environ[name] = value
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = previous
 
 
 @dataclass(frozen=True)
@@ -304,6 +319,7 @@ class RunUnitTestsTask:
     tests_dir: Path
     progress: ProgressReporter
     executor: TaskExecutor = SEQUENTIAL
+    release_dir: Path | None = None
 
     def _test_group(
         self,
@@ -377,6 +393,10 @@ class RunUnitTestsTask:
                 and (resolved_tests / "support").is_dir()
             ):
                 stack.enter_context(_sys_path_entry(str(resolved_tests.parent)))
+            if self.release_dir is not None:
+                stack.enter_context(
+                    _env_var(RELEASE_DIR_ENV, str(self.release_dir.resolve()))
+                )
             return self._run()
 
     def _run(self) -> TestSuiteSummary:

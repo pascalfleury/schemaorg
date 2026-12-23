@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 import json
 import logging
+from pathlib import Path
 import re
 from typing import Any, NamedTuple, Protocol
 import warnings
@@ -23,7 +24,7 @@ from rdflib.namespace import RDF, RDFS, SH
 
 from schemaorg import constants
 from schemaorg.executor import SEQUENTIAL, TaskExecutor
-from schemaorg.layout import NEXT_VERSION, ReleaseFile, Releases
+from schemaorg.layout import ReleaseFile, Releases
 from schemaorg.layout.releases import VersionRef
 from schemaorg.progress import ProgressReporter
 
@@ -34,11 +35,8 @@ _SDO_CONTEXT_URLS: frozenset[str] = frozenset({
 })
 
 
-def load_local_context(
-    releases: Releases, version: VersionRef = NEXT_VERSION
-) -> Any | None:
-    """Load the @context dict from a release's schemaorgcontext.jsonld if present."""
-    ctx_file = releases.file(version, filename=ReleaseFile.CONTEXT)
+def load_local_context(ctx_file: Path) -> Any | None:
+    """Load the @context value from a schemaorgcontext.jsonld file if present."""
     if not ctx_file.is_file():
         return None
     data = json.loads(ctx_file.read_text(encoding="utf-8"))
@@ -321,7 +319,7 @@ class ValidateExamplesTask:
 
         ctx_file = self.releases.file(version, filename=ReleaseFile.CONTEXT)
         try:
-            local_ctx = load_local_context(self.releases, version)
+            local_ctx = load_local_context(ctx_file)
         except (OSError, ValueError) as exc:
             raise ShaclConfigError(
                 f"Failed to load JSON-LD context at {ctx_file}: {exc}"

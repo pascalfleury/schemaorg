@@ -1016,12 +1016,11 @@ class TestReleaseCli(unittest.TestCase):
                     )
                 transcript = buf.getvalue()
                 self.assertEqual(rc, 0, transcript)
-                # Phase 1 shows warnings; Phase 2 hides them (including build's -o/--version warning).
+                # Phase 1 shows warnings; Phase 2 hides them.
                 self.assertIn("synthetic warning call 1", transcript)
                 self.assertIn("synthetic progress warning 1", transcript)
                 self.assertNotIn("synthetic warning call 2", transcript)
                 self.assertNotIn("synthetic progress warning 2", transcript)
-                self.assertNotIn("Unit tests inspect repository data/releases/next/", transcript)
                 # ERROR logs and non-TTY Start/Done progress INFO still render in Phase 2.
                 self.assertIn("synthetic error call 2", transcript)
                 self.assertIn("Done: Releasing", transcript)
