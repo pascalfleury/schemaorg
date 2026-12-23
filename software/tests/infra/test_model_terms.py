@@ -251,10 +251,25 @@ class TestModelTermsFixture(unittest.TestCase):
             self.vocab.kinds[SDO.Thing] = TermKind.PROPERTY  # type: ignore[index]
 
     def test_layers_and_equality(self) -> None:
-        self.assertEqual(self.vocab.layer("Person"), "core")
-        self.assertEqual(self.vocab.layer("Patient"), "health-lifesci")
-        self.assertEqual(self.vocab.layer("PendingWidget"), "pending")
-        self.assertEqual(self.vocab.layer("RetiredWidget"), "attic")
+        self.assertEqual(self.vocab.terms[SDO.Person].layer, "core")
+        self.assertEqual(self.vocab.terms[SDO.Patient].layer, "health-lifesci")
+        self.assertEqual(self.vocab.terms[SDO.PendingWidget].layer, "pending")
+        self.assertEqual(self.vocab.terms[SDO.RetiredWidget].layer, "attic")
+        self.assertFalse(self.vocab.terms[SDO.Person].is_retired())
+        self.assertTrue(self.vocab.terms[SDO.RetiredWidget].is_retired())
+        multi = SchemaType(
+            uri=SDO.MultiRetired,
+            isPartOf=(
+                URIRef("https://archive.schema.org"),
+                URIRef("https://attic.schema.org"),
+            ),
+        )
+        self.assertTrue(multi.is_retired())
+        self.assertEqual(multi.layer, "attic")
+        live = self.vocab.without_retired()
+        self.assertNotIn(SDO.RetiredWidget, live.terms)
+        self.assertNotIn(SDO.RetiredWidget, live.subs[SDO.Thing])
+        self.assertEqual(len(live.terms), len(self.vocab.terms) - 1)
 
         reordered_graph = rdflib.Graph(bind_namespaces="core")
         for triple in reversed(list(self.graph)):

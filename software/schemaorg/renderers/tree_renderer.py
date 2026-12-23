@@ -46,7 +46,7 @@ def _tree_node(
         ]
         node["rdfs:subClassOf"] = sups[0] if len(sups) == 1 else sups
 
-    layer = vocab.layer(uri)
+    layer = termdesc.layer
     if layer in ("pending", "attic"):
         node[layer] = True
 

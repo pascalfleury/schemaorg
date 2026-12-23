@@ -92,7 +92,7 @@ class CsvRenderer:
         _ = self._rows
 
     def _base_row(self, term: SchemaTerm) -> Row:
-        layer = self.vocab.layer(term.uri)
+        layer = term.layer
         comment = (
             markdown.Markdown.parse(
                 term.comment, wpre=constants.SCHEMA_URI

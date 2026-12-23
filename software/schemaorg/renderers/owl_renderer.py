@@ -163,7 +163,7 @@ class OwlRenderer:
         _append_label_comment(typ, term)
         for sup in term.supers:
             ElementTree.SubElement(typ, "rdfs:subClassOf", {"rdf:resource": str(sup)})
-        typ.append(_defined_by(term.uri, self.vocab.layer(term.uri)))
+        typ.append(_defined_by(term.uri, term.layer))
 
     def _add_prop(self, dom: ElementTree.Element, term: SchemaProperty) -> None:
         ranges = [str(r) for r in term.rangeIncludes]
@@ -181,7 +181,7 @@ class OwlRenderer:
             ElementTree.SubElement(
                 prop, "schema:supersededBy", {"rdf:resource": str(rep)}
             )
-        prop.append(_defined_by(term.uri, self.vocab.layer(term.uri)))
+        prop.append(_defined_by(term.uri, term.layer))
 
         if not datatype_only:
             ranges.extend(r for r in DEFAULTRANGES if r not in ranges)
@@ -201,6 +201,6 @@ class OwlRenderer:
             dom, "owl:NamedIndividual", {"rdf:about": str(term.uri)}
         )
         _append_label_comment(ind, term)
-        ind.append(_defined_by(term.uri, self.vocab.layer(term.uri)))
+        ind.append(_defined_by(term.uri, term.layer))
         for parent in rdf_types:
             ElementTree.SubElement(ind, "rdf:type", {"rdf:resource": str(parent)})

@@ -71,7 +71,7 @@ class TermView:
 
     @functools.cached_property
     def _layer(self) -> str:
-        return self._catalog.vocab.layer(self._term.uri)
+        return self._term.layer
 
     @property
     def pending(self) -> bool:
@@ -254,7 +254,7 @@ class TermViewCatalog:
     def all_views(self, layer: str | None = None) -> list[TermView]:
         if not layer:
             return list(self._views.values())
-        return [v for v in self._views.values() if self.vocab.layer(v._term.uri) == layer]
+        return [v for v in self._views.values() if v._term.layer == layer]
 
     def views(self, uris: Iterable[URIRef]) -> TermSeq[TermView]:
         return TermSeq(

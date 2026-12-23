@@ -54,6 +54,17 @@ class SchemaTerm(BaseRdfModel):
     def id(self) -> str:
         return SdoUri(self.uri).term_name()
 
+    def is_retired(self) -> bool:
+        return any(SdoUri(p).is_retired() for p in self.isPartOf)
+
+    @property
+    def layer(self) -> str:
+        if self.is_retired():
+            return "attic"
+        if not self.isPartOf:
+            return "core"
+        return SdoUri(self.isPartOf[0]).layer() or "core"
+
 
 class SchemaType(SchemaTerm):
     """Schema.org class (rdfs:Class)."""

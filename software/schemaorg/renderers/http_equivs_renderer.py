@@ -16,8 +16,8 @@ def render_http_equivs(vocab: Vocabulary) -> str:
     out_graph.bind("schema_s", SDO)
     out_graph.bind("owl", OWL)
 
-    for uri, term in vocab.terms.items():
-        if vocab.layer(uri) == "attic":
+    for term in vocab.terms.values():
+        if term.is_retired():
             continue
         equiv = (
             OWL.equivalentProperty

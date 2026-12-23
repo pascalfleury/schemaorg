@@ -240,11 +240,7 @@ class ExportReleaseFilesTask:
 
         all_csv = CsvRenderer(vocab)
         current_csv = (
-            all_csv
-            if version.is_next()
-            else CsvRenderer(
-                VocabularyLoader(current_graph, version=version).load()
-            )
+            all_csv if version.is_next() else CsvRenderer(vocab.without_retired())
         )
 
         artifacts = [

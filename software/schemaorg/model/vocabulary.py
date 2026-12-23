@@ -180,11 +180,12 @@ class Vocabulary:
     def kind_of(self, uri: URIRef | str) -> TermKind:
         return self.kinds.get(SdoUri(uri).uri, TermKind.REFERENCE)
 
-    def layer(self, uri: URIRef | str) -> str:
-        t = self.term(uri)
-        if not t or not t.isPartOf:
-            return "core"
-        return SdoUri(t.isPartOf[0]).layer() or "core"
+    def without_retired(self) -> Vocabulary:
+        """Return a Vocabulary excluding retired (attic) terms."""
+        return Vocabulary(
+            version=self.version,
+            terms={u: t for u, t in self.terms.items() if not t.is_retired()},
+        )
 
     def enumeration_parents(self, term: EnumerationValue) -> tuple[URIRef, ...]:
         enums = (rt for rt in term.rdf_types if self.kinds.get(rt) == TermKind.ENUMERATION)
